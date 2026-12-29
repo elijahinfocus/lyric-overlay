@@ -657,6 +657,10 @@ $('save').onclick=async()=>{if(!S.file)return;
   const a=document.createElement('a');a.href=URL.createObjectURL(S.file);a.download=S.file.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),6e4)};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)play(false)});
 press();labels();play(false);tab('search');
+// Anonymous visitor count, live site only: adds one to public totals, sends nothing about the song or the person. See README.md.
+if(location.hostname==='elijahinfocus.github.io'){const hit=k=>fetch('https://abacus.jasoncameron.dev/hit/lyric-overlay-q7m4x/'+k,{credentials:'omit',referrerPolicy:'no-referrer'});
+  hit('visits').catch(()=>{});hit('day-'+new Date().toISOString().slice(0,10)).catch(()=>{});
+  try{if(!localStorage.lyricSeen)hit('people').then(r=>{if(r.ok)localStorage.lyricSeen=1}).catch(()=>{})}catch{}}
 </script>
 </body>
 </html>
