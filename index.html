@@ -203,7 +203,7 @@ class Page{
       // sustained words (joined syllables count as one word) get the letter swell and glow
       let i=0;while(i<a.length){let j=i;while(j<a.length-1&&a[j].join)j++;const d=a[j].e-a[i].s,t=a.slice(i,j+1).map(w=>w.t).join('');
         const n=[...t].length,big=this.word&&d>=1&&n>1&&n<=8&&d/n>.13&&!CJK.test(t);
-        for(let k=i;k<=j;k++){segs[k].ws=a[i].s;segs[k].we=a[j].e;segs[k].big=big?clamp((d-.8)/1.6,.25,1):0;segs[k].wn=n;segs[k].at=a.slice(i,k).reduce((q,w)=>q+[...w.t].length,0)}
+        for(let k=i;k<=j;k++){segs[k].ws=a[i].s;segs[k].we=a[j].e;segs[k].wx=(segs[i].x0+segs[j].x1)/2;segs[k].ww=segs[j].x1-segs[i].x0;segs[k].gz=Math.min(.085,fs*.26/Math.max(1,segs[k].ww));segs[k].big=big?clamp((d-.8)/1.6,.25,1):0;segs[k].wn=n;segs[k].at=a.slice(i,k).reduce((q,w)=>q+[...w.t].length,0)}
         if(big)for(let k=i;k<=j;k++){const g=segs[k];let p='';const base=text.slice(0,a.slice(0,k).reduce((q,w)=>q+w.t.length+(w.join?0:1),0));
           g.ch=[...g.t].map(c=>{const cx=x.measureText(base+p).width;p+=c;return{c,x:cx,w:x.measureText(base+p).width-cx}})}
         i=j+1}
@@ -239,7 +239,7 @@ class Page{
       const s=this.st[i],y=ay+this.off[i]-s.y;if(y>H+fs||y+l.h+(l.bh||0)<-fs)return;
       const only=this.mode==='line'?s.a:1;if(only<.004)return;
       if(l.dots){this.dots(l,s,t,y);return}
-      const sig=this.mode==='line'?0:Math.min(4.2,s.b?.35+s.b*.75:0)*u*.62*(1-s.a),k=.965+.035*s.sc;
+      const sig=this.mode==='line'?0:Math.min(4.2,s.b?.35+s.b*.75:0)*u*.62*(1-s.a),k=.94+.06*s.sc;
       x.save();const ox=l.opp?W-this.pad:this.pad,oy=y+l.h/2;x.translate(ox,oy);x.scale(k,k);x.translate(-ox,-oy);
       l.rows.forEach((r,j)=>this.row(r,y+j*fs*1.19+fs*.95,t,s,sig,only,l));
       if(l.brows&&s.k>.01)l.brows.forEach((r,j)=>this.row(r,y+l.h+fs*.08+(j*1.22+.95)*r.fs-(1-s.k)*fs*.3,t,s,sig,only*smooth(s.k)*.86,l));
@@ -249,7 +249,7 @@ class Page{
   }
   row(r,y,t,s,sig,mul,l){
     const x=this.x,x0=r.right?this.W-this.pad-r.wid:this.pad;this.font(r.fs);
-    if(s.a<.01||sig>.35){this.blur(sig,(DIM+(1-DIM)*s.a*.4)*mul,o=>x.fillText(r.text,x0+o,y),.965+.035*s.sc);return}
+    if(s.a<.01||sig>.35){this.blur(sig,(DIM+(1-DIM)*s.a*.4)*mul,o=>x.fillText(r.text,x0+o,y),.94+.06*s.sc);return}
     const hi=(DIM+(1-DIM)*s.a)*mul,lo=DIM*mul,S=r.segs;
     if(!this.word){x.fillStyle=`rgba(255,255,255,${hi})`;x.fillText(r.text,x0,y);return}
     // One soft-edged highlight sweeps the row, driven by syllable times
@@ -261,12 +261,18 @@ class Page{
     const paint=dx=>{if(p<=0)return B;if(p>=r.wid)return A;const q=r.rtl?[x0+r.wid-f+fade,x0+r.wid-f]:[x0+f-fade,x0+f],g=x.createLinearGradient(q[0]-dx,0,q[1]-dx,0);g.addColorStop(0,A);g.addColorStop(1,B);return g};
     if(r.cx){x.fillStyle=paint(0);x.fillText(r.text,x0,y);return}
     const lift=r.fs*.045;
+    // every word swells while it is highlighted, then settles back; joined syllables grow as one word
+    for(const g of S)g.z=1+(g.big?0:g.gz*smooth((t-g.ws)/clamp((g.we-g.ws)*.6,.16,.45))*(1-smooth((t-g.we)/.5))*s.a);
+    // neighbours make room, less the further away they are, so the spaces stay open
+    const words=S.filter((g,i)=>!i||g.wx!==S[i-1].wx),push=new Map(words.map((g,j)=>[g.wx,words.reduce((q,o,k)=>k===j?q:q+Math.sign(j-k)*(o.z-1)*o.ww/2*.6**(Math.abs(j-k)-1),0)]));
     for(const g of S){
       const up=smooth((t-g.ws)/Math.max(.55,(g.we-g.ws)))*s.a;
-      if(!g.big||t<g.ws||t>g.we+.9){x.fillStyle=paint(0);x.fillText(g.t,x0+g.x0,y-lift*up);continue}
+      if(!g.big||t<g.ws||t>g.we+.9){
+        const z=g.z,dx=push.get(g.wx);x.fillStyle=paint(0);
+        const px=x0+g.wx,py=y-r.fs*.3;x.save();x.translate(px+dx,py);x.scale(z,z);x.translate(-px,-py);x.fillText(g.t,x0+g.x0,y-lift*up);x.restore();continue}
       g.ch.forEach((c,i)=>{ // swell travels through the letters
         const D=g.we-g.ws,q=(t-g.ws-(g.at+i)/g.wn*D*.45)/(D*.75+.25),e=q<=0||q>=1?0:Math.sin(Math.PI*Math.pow(q,.8))**1.4*g.big*s.a;
-        const mid=(g.at+i+.5)/g.wn-.12,z=1+.1*e,cx=x0+c.x+c.w/2+mid*r.fs*.1*e*Math.min(g.wn,5)/2,cy=y-lift*up-r.fs*.028*e;
+        const mid=(g.at+i+.5)/g.wn-.12,z=1+.13*e,cx=x0+push.get(g.wx)+c.x+c.w/2+mid*r.fs*.1*e*Math.min(g.wn,5)/2,cy=y-lift*up-r.fs*.028*e;
         x.save();x.translate(cx,cy);x.scale(z,z);x.fillStyle=paint(cx-c.w/2-(x0+c.x)+0);
         const lx=-c.w/2;x.translate(lx-(x0+c.x),0);
         if(e>.02){x.save();x.shadowColor=`rgba(255,255,255,${.62*e*mul})`;x.shadowBlur=r.fs*.3;x.shadowOffsetX=0;x.fillText(c.c,x0+c.x,0);x.restore()}
