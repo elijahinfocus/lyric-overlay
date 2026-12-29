@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lyric Overlay</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Lyrics">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#111113">
+<style>
+:root{color-scheme:dark;--bg:#111113;--card:#1d1d20;--line:#323237;--ink:#f5f5f7;--dim:#a1a1a8;--red:#fa3c55}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,system-ui,sans-serif;-webkit-tap-highlight-color:transparent;overflow-x:clip}
+main{max-width:620px;margin:auto;padding:calc(env(safe-area-inset-top) + 20px) 16px calc(env(safe-area-inset-bottom) + 40px)}
+h1{font-size:30px;line-height:1.1;margin:0 0 16px;letter-spacing:-.02em}
+h2{font-size:19px;margin:28px 0 10px}
+p{margin:8px 0;color:var(--dim);font-size:14px}
+button,input,select{font:inherit;color:inherit}
+button{border:0;border-radius:12px;background:var(--card);min-height:44px;padding:0 16px;cursor:pointer}
+button:disabled{opacity:.45}
+:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+input[type=text],input[type=search]{width:100%;height:48px;border-radius:12px;border:1px solid var(--line);background:var(--card);padding:0 14px;font-size:17px;appearance:none}
+.row{display:flex;gap:10px;align-items:center}
+.row>label{flex:1;font-size:13px;color:var(--dim)}
+.row>label input{margin-top:4px;color:var(--ink)}
+.main{background:var(--red);color:#fff;font-weight:600}
+.wide{width:100%;min-height:52px;font-size:17px;margin-top:10px}
+.songs button{display:flex;gap:12px;align-items:center;width:100%;text-align:left;padding:8px;margin-top:8px;border-radius:14px}
+.songs img{width:52px;height:52px;border-radius:8px;background:#333;flex:none}
+.songs span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.songs .s{color:var(--dim);font-size:14px}
+.songs .t{margin-left:auto;color:var(--dim);font-size:14px;flex:none}
+.seg{display:flex;background:var(--card);border-radius:12px;padding:3px;margin-top:8px}
+.seg button{flex:1;min-height:42px;padding:0 4px;border-radius:9px;background:none;font-size:14px;color:var(--dim)}
+.seg button[aria-pressed=true]{background:#4a4a50;color:#fff}
+#stage{border-radius:16px;overflow:hidden;display:flex;justify-content:center;background:conic-gradient(#3a3a40 25%,#29292d 0 50%,#3a3a40 0 75%,#29292d 0) 0 0/28px 28px}
+#stage canvas,#stage video{display:block;max-width:100%;max-height:62vh}
+input[type=range]{width:100%;height:36px;accent-color:var(--red);margin:0}
+#lines{max-height:300px;overflow-y:auto;border-radius:14px;background:var(--card);padding:6px;-webkit-overflow-scrolling:touch}
+#lines button{display:flex;gap:12px;width:100%;text-align:left;background:none;padding:9px 10px;border-radius:9px;color:var(--dim);font-weight:600}
+#lines button.in{background:#3c2029;color:#fff}
+#lines time{flex:none;width:54px;font-weight:400;font-variant-numeric:tabular-nums;font-size:14px;line-height:22px}
+.bar{height:8px;border-radius:9px;background:var(--card);overflow:hidden;margin-top:14px}.bar i{display:block;height:100%;width:0;background:var(--red)}
+.msg{padding:12px 14px;border-radius:12px;background:var(--card);color:var(--ink);font-size:15px}
+.msg.bad{background:#48202a}.msg.ok{background:#1c3b2a}
+.opt{display:grid;grid-template-columns:110px minmax(0,1fr);align-items:center;gap:4px 10px;margin-top:8px;font-size:14px;color:var(--dim)}
+</style>
+</head>
+<body>
+<main>
+<h1>Lyric Overlay</h1>
+<form id="search" class="row" action="#">
+  <input type="search" id="q" placeholder="Song and artist, or Apple Music link" aria-label="Song" autocomplete="off" autocorrect="off" enterkeyhint="search">
+  <button class="main" id="go">Find</button>
+</form>
+<div id="msg" role="status"></div>
+<div id="songs" class="songs"></div>
+
+<section id="edit" hidden>
+  <h2 id="title"></h2>
+  <div id="kind" class="msg" hidden></div>
+  <div id="stage"><canvas id="cv"></canvas></div>
+  <div class="row" style="margin-top:8px"><button id="play" style="width:88px">Play</button><input type="range" id="seek" min="0" max="1" step="0.001" value="0" aria-label="Preview position"></div>
+
+  <h2>Clip</h2>
+  <div class="row">
+    <label>Start<input type="text" id="start" value="0:00" autocomplete="off"></label>
+    <label>End<input type="text" id="end" value="0:15" autocomplete="off"></label>
+  </div>
+  <div class="seg" id="len"><button data-v="10">10 sec</button><button data-v="15">15 sec</button><button data-v="30">30 sec</button><button data-v="60">60 sec</button><button data-v="all">Full song</button></div>
+  <p>Or tap the first line, then the last line.</p>
+  <div id="lines"></div>
+
+  <h2>Look</h2>
+  <div class="seg" id="shape"><button data-v="1080x1920">9:16</button><button data-v="1080x1350">4:5</button><button data-v="1080x1080">1:1</button><button data-v="1920x1080">16:9</button></div>
+  <div class="seg" id="mode"><button data-v="page">Full lyric page</button><button data-v="line">Current line only</button></div>
+  <div class="seg" id="fps"><button data-v="30">30 fps</button><button data-v="60">60 fps</button></div>
+  <div class="opt"><label for="size">Text size</label><input type="range" id="size" min="0.6" max="1.5" step="0.05" value="1">
+  <label for="posy">Height</label><input type="range" id="posy" min="0.08" max="0.8" step="0.01" value="0.3">
+  <label for="nudge">Timing <span id="nv">0 ms</span></label><input type="range" id="nudge" min="-1000" max="1000" step="20" value="0"></div>
+
+  <h2>Export</h2>
+  <div class="seg" id="fmt"><button data-v="mp4">Transparent MP4</button><button data-v="mov">ProRes 4444 MOV</button></div>
+  <p id="fmtnote"></p>
+  <button id="make" class="main wide">Make video</button>
+  <div id="prog" hidden><div class="bar"><i id="pb"></i></div><p id="pt"></p></div>
+  <div id="out" hidden>
+    <div id="check" class="msg" style="margin:14px 0 10px"></div>
+    <div id="outv"></div>
+    <button id="save" class="main wide">Save video</button>
+    <p>In the share sheet, tap Save Video to put it in Photos, or Save to Files.</p>
+  </div>
+</section>
+</main>
+<script>
+'use strict';
+const $=i=>document.getElementById(i), clamp=(v,a,b)=>v<a?a:v>b?b:v, sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const smooth=x=>(x=clamp(x,0,1),x*x*(3-2*x));
+
+/* ───────────── Song search ───────────── */
+function jsonp(url){return new Promise((ok,no)=>{
+  const n='cb'+Math.random().toString(36).slice(2),s=document.createElement('script');
+  const end=()=>{delete window[n];s.remove();clearTimeout(t)},t=setTimeout(()=>{end();no(new Error('timeout'))},9000);
+  window[n]=d=>{end();ok(d)};s.onerror=()=>{end();no(new Error('blocked'))};s.src=url+'&callback='+n;document.head.append(s)})}
+async function getJSON(url,ms=20000){
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);
+  try{const r=await fetch(url,{signal:c.signal});let d=null;try{d=await r.json()}catch{}return{status:r.status,d}}finally{clearTimeout(t)}}
+const fromApple=d=>(d.results||[]).filter(r=>r.trackId&&r.trackName&&r.kind==='song').map(r=>({id:r.trackId,title:r.trackName,artist:r.artistName,album:r.collectionName||'',ms:r.trackTimeMillis||0,art:(r.artworkUrl100||'').replace('100x100','160x160')}));
+async function findSongs(q){
+  const link=q.match(/[?&]i=(\d+)/)||q.match(/\/song\/(?:[^/]+\/)?(\d+)/), cc=(q.match(/music\.apple\.com\/([a-z]{2})\//)||[])[1]||'us';
+  const url=link?`https://itunes.apple.com/lookup?id=${link[1]}&country=${cc}`:`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=15`;
+  for(const f of[async()=>{const r=await getJSON(url,9000);if(r.status!==200||!r.d)throw 0;return r.d},()=>jsonp(url)]){try{const s=fromApple(await f());if(s.length||link)return s}catch{}}
+  if(link)return[];
+  // Backup search. These have no Apple ID, so lyrics are matched by title and artist.
+  const d=await jsonp(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=15&output=jsonp`);
+  return(d.data||[]).map(r=>({id:null,title:r.title,artist:r.artist.name,album:r.album.title,ms:r.duration*1000,art:r.album.cover_medium}));
+}
+
+/* ───────────── Apple Music lyrics ─────────────
+   Normalised: {word:bool, lines:[{s,e,opp,main:[{s,e,t,join}],bg:[…]}]} — seconds; join = glued to the next syllable */
+function fromPax(d){
+  const group=new Set((d.metadata?.agents||[]).filter(a=>a.type==='group').map(a=>a.id));
+  const w=a=>(Array.isArray(a)?a:[]).map(x=>({s:x.timestamp/1000,e:x.endtime/1000,t:x.text,join:!!x.part})).filter(x=>x.t);
+  return{word:d.type==='Syllable',lines:(d.content||[]).map(l=>({s:l.timestamp/1000,e:l.endtime/1000,opp:!!l.oppositeTurn&&!group.has(l.agent),main:w(l.text),bg:w(l.backgroundText)}))};
+}
+function fromPlus(d){
+  const ag=d.metadata?.agents||{};
+  const w=a=>a.map(x=>({s:x.time/1000,e:(x.time+x.duration)/1000,t:x.text.trim(),join:!/\s$/.test(x.text)})).filter(x=>x.t);
+  return{word:d.type==='Word',lines:(d.lyrics||[]).map(l=>{
+    const y=l.syllabus?.length?l.syllabus:[{time:l.time,duration:l.duration,text:l.text}],who=l.element?.singer||'v1';
+    return{s:l.time/1000,e:(l.time+l.duration)/1000,opp:who!=='v1'&&ag[who]?.type!=='group',main:w(y.filter(x=>!x.isBackground)),bg:w(y.filter(x=>x.isBackground))}})};
+}
+function tidy(L){
+  const strip=a=>{if(!a.length)return a;a=a.map(x=>({...x}));a[0].t=a[0].t.replace(/^\(/,'');a.at(-1).t=a.at(-1).t.replace(/\)$/,'');return a.filter(x=>x.t)};
+  L.lines=L.lines.map(l=>{l.bg=strip(l.bg);if(!l.main.length){l.main=l.bg;l.bg=[]}
+    if(l.main.length)l.main.at(-1).join=false;if(l.bg.length)l.bg.at(-1).join=false;
+    for(const w of[...l.main,...l.bg]){l.s=Math.min(l.s,w.s);l.e=Math.max(l.e,w.e)}
+    l.text=[...l.main].map(w=>w.t+(w.join?'':' ')).join('').trim();return l}).filter(l=>l.main.length&&isFinite(l.s)&&isFinite(l.e)).sort((a,b)=>a.s-b.s);
+  if(L.lines.every(l=>l.e<=0))L.lines=[];
+  return L;
+}
+async function getLyrics(song,say){
+  let best=null,down=false;
+  if(song.id)for(let i=0;i<4;i++){
+    try{const{status,d}=await getJSON('https://lyrics.paxsenix.org/apple-music/lyrics?id='+song.id);
+      if(status===200&&d&&!d.error){const L=tidy(fromPax(d));if(L.word&&L.lines.length)return L;if(L.lines.length)best=L;break}
+      if(status===404)break;down=true;
+    }catch{down=true}
+    if(i===1)break; say('Lyrics server is busy. Trying again…');await sleep(1500);
+  }
+  const clean=song.title.replace(/\s*[([](feat|ft|with)\.?\s[^)\]]*[)\]]/i,'');
+  try{const p=new URLSearchParams({title:clean,artist:song.artist,source:'apple'});if(song.album)p.set('album',song.album);if(song.ms)p.set('duration',Math.round(song.ms/1000));
+    const{status,d}=await getJSON('https://lyricsplus.binimum.org/v2/lyrics/get?'+p);
+    if(status===200&&d?.lyrics&&/apple/i.test(d.metadata?.source||'')){const L=tidy(fromPlus(d)),last=L.lines.at(-1)?.e||0;
+      if(L.lines.length&&(!song.ms||last<song.ms/1000+4)&&(L.word||!best))return L}
+    else if(status!==404)down=true;
+  }catch{down=true}
+  if(best)return best;
+  throw new Error(down?'The lyrics servers are busy or unreachable right now. Wait a moment and tap the song again.':'Apple Music has no synced lyrics for this version. Try another match, such as the album or explicit version.');
+}
+
+/* ───────────── Renderer: Apple Music lyric page ───────────── */
+const FONT='-apple-system,"SF Pro Display",system-ui,Inter,"Helvetica Neue",Arial,sans-serif';
+const COMPLEX=/[\u0590-\u08ff\u0900-\u0dff\u0e00-\u0eff\ufb1d-\ufdff\ufe70-\ufeff]/,RTL=/[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/,CJK=/[\u3040-\u30ff\u3400-\u9fff\uff00-\uffef]/;
+const DIM=.34,OFF=6000,GAP=5;
+class Page{
+  constructor(L,o){ // o:{W,H,size,mode,posy,nudge}
+    Object.assign(this,o);this.word=L.word;
+    this.cv=document.createElement('canvas');this.cv.width=o.W;this.cv.height=o.H;this.x=this.cv.getContext('2d');
+    this.fs=Math.min(o.W*.0865,o.H*.082)*o.size;this.u=this.fs/34;this.pad=Math.max(o.W*.062,o.H*.03);
+    const n=o.nudge/1000,sh=w=>({...w,s:w.s+n,e:w.e+n});
+    const src=L.lines.map(l=>({...l,s:l.s+n,e:l.e+n,main:l.main.map(sh),bg:l.bg.map(sh)}));
+    this.items=[];let pe=0;
+    for(const l of src){if(l.s-pe>=GAP)this.items.push({dots:true,s:pe+(pe?.35:0),e:l.s-.15});this.items.push(l);pe=Math.max(pe,l.e)}
+    // A line stays lit until the next one starts, unless the instrumental dots take over.
+    this.items.forEach((l,i)=>{const nx=this.items[i+1];l.off=l.dots?l.e:nx&&!nx.dots?Math.max(l.e,Math.min(nx.s,l.e+GAP)):l.e+.3});
+    this.items.forEach(l=>{if(l.dots){l.h=this.fs*1.1;return}l.rows=this.wrap(l.main,this.fs,l.opp);l.h=l.rows.length*this.fs*1.19;
+      if(l.bg.length){l.brows=this.wrap(l.bg,this.fs*.62,l.opp);l.bh=l.brows.length*this.fs*.62*1.22+this.fs*.12}});
+    this.gap=this.fs*.72;this.reset(0);
+  }
+  font(s){this.x.font=`700 ${s}px ${FONT}`;this.x.textBaseline='alphabetic'}
+  wrap(ws,fs,opp){
+    const x=this.x;this.font(fs);
+    const max=(this.W-2*this.pad)*(ws.length&&this.opp0()?.86:1)/1.02;
+    // units = pieces that may not be split across rows
+    const units=[];let cur=[];for(const w of ws){cur.push(w);if(!w.join||CJK.test(w.t)){units.push(cur);cur=[]}}if(cur.length)units.push(cur);
+    const str=a=>a.flat().map(w=>w.t+(w.join?'':' ')).join('').trimEnd();
+    const rows=[];let row=[];
+    for(let u of units){
+      while(u.length===1&&x.measureText(u[0].t).width>max&&[...u[0].t].length>1){ // very long unbroken text
+        const w=u[0],cs=[...w.t];let k=cs.length-1;const sp=()=>{const i=cs.lastIndexOf(' ',k);return i>0?i:0};
+        while(k>1&&x.measureText(cs.slice(0,k).join('')).width>max)k--;const b=sp()||k,m=w.s+(w.e-w.s)*b/cs.length;
+        if(row.length){rows.push(row);row=[]}rows.push([[{...w,t:cs.slice(0,b).join(''),e:m,join:false}]]);u=[{...w,t:cs.slice(b).join('').trimStart(),s:m}]}
+      if(row.length&&x.measureText(str([...row,u])).width>max){rows.push(row);row=[]}row.push(u)}
+    if(row.length)rows.push(row);
+    // avoid a lone last word when the row above can spare one
+    const z=rows.length;if(z>1&&rows[z-1].length===1&&rows[z-2].length>2){const mv=rows[z-2].at(-1);if(x.measureText(str([mv,...rows[z-1]])).width<=max)rows[z-1].unshift(rows[z-2].pop())}
+    return rows.map(r=>{const a=r.flat(),text=str(a),rtl=RTL.test(text),wid=x.measureText(text).width;let pre='';
+      const segs=a.map(w=>{const x0=x.measureText(pre).width;pre+=w.t;const x1=x.measureText(pre).width;pre+=w.join?'':' ';return{s:w.s,e:w.e,t:w.t,x0,x1}});
+      // sustained words (joined syllables count as one word) get the letter swell and glow
+      let i=0;while(i<a.length){let j=i;while(j<a.length-1&&a[j].join)j++;const d=a[j].e-a[i].s,t=a.slice(i,j+1).map(w=>w.t).join('');
+        const n=[...t].length,big=this.word&&d>=1&&n>1&&n<=8&&d/n>.13&&!CJK.test(t);
+        for(let k=i;k<=j;k++){segs[k].ws=a[i].s;segs[k].we=a[j].e;segs[k].big=big?clamp((d-.8)/1.6,.25,1):0;segs[k].wn=n;segs[k].at=a.slice(i,k).reduce((q,w)=>q+[...w.t].length,0)}
+        if(big)for(let k=i;k<=j;k++){const g=segs[k];let p='';const base=text.slice(0,a.slice(0,k).reduce((q,w)=>q+w.t.length+(w.join?0:1),0));
+          g.ch=[...g.t].map(c=>{const cx=x.measureText(base+p).width;p+=c;return{c,x:cx,w:x.measureText(base+p).width-cx}})}
+        i=j+1}
+      const right=rtl?!opp:opp;
+      return{text,wid,fs,rtl,cx:COMPLEX.test(text),segs,right}});
+  }
+  opp0(){return this._o??=this.items.some(l=>l.opp)}
+  base(i,ks){let y=0;for(let j=0;j<i;j++)y+=this.span(j,ks);return y}
+  span(j,ks){const l=this.items[j];return l.dots?(l.h+this.gap)*(ks?ks[j].k:0):l.h+this.gap+(l.bh||0)*(ks?ks[j].k:0)}
+  on(l,t){return t>=l.s-.12&&t<l.off}
+  anchor(t){ // first lit line; otherwise the next one
+    const I=this.items;for(let i=0;i<I.length;i++)if(this.on(I[i],t))return i;
+    for(let i=0;i<I.length;i++)if(!I[i].dots&&I[i].s>t)return Math.max(0,i-(i>0&&!I[i-1].dots&&t-I[i-1].off<1.2?1:0));
+    return Math.max(0,I.length-1)}
+  reset(t){const a=this.anchor(t);this.t=t;this.hist=[[-1e9,a]];
+    this.st=this.items.map((l,i)=>{const o=this.on(l,t)?1:0;return{k:o,a:o,sc:o,y:0,v:0,b:Math.abs(i-a)}});
+    const s=this.base(a,this.st);this.st.forEach(q=>q.y=s)}
+  step(dt){ // fixed-step simulation, so preview and export are identical
+    this.t+=dt;const t=this.t,a=this.anchor(t),H=this.hist;if(a!==H.at(-1)[1])H.push([t,a]);
+    const I=this.items,E=(r)=>1-Math.exp(-dt*r);
+    I.forEach((l,i)=>{const s=this.st[i],o=this.on(l,t)?1:0;s.a+=(o-s.a)*E(o?14:7);s.sc+=(o-s.sc)*E(9);s.k+=(o-s.k)*E(o?9:6);if(s.k<.002&&!o)s.k=0;s.b+=(Math.abs(i-a)*(o?0:1)-s.b)*E(7)});
+    const off=[0];for(let i=0;i<I.length;i++)off.push(off[i]+this.span(i,this.st));
+    I.forEach((l,i)=>{const s=this.st[i],lag=clamp(i-a,0,9)*.045;let h=H.length-1;while(h>0&&H[h][0]>t-lag)h--;
+      const f=88*(off[H[h][1]]-s.y)-17.2*s.v;s.v+=f*dt;s.y+=s.v*dt});
+    this.off=off;if(H.length>40)H.shift()}
+  at(t){if(t<this.t-1e-6||t>this.t+1.5)this.reset(t-2.5);
+    while(this.t<t-1e-7)this.step(Math.min(1/120,t-this.t));if(!this.off)this.step(1e-6);this.draw(t);return this.cv}
+  blur(sig,al,f,k){const x=this.x;if(sig<.35){x.fillStyle=`rgba(255,255,255,${al})`;f(0);return}
+    x.save();x.fillStyle='#fff';x.shadowColor=`rgba(255,255,255,${al})`;x.shadowBlur=sig*2;x.shadowOffsetX=OFF;f(-OFF/k);x.restore()}
+  draw(t){
+    const x=this.x,{W,H,fs,u}=this,ay=H*this.posy;x.setTransform(1,0,0,1,0,0);x.clearRect(0,0,W,H);
+    this.items.forEach((l,i)=>{
+      const s=this.st[i],y=ay+this.off[i]-s.y;if(y>H+fs||y+l.h+(l.bh||0)<-fs)return;
+      const only=this.mode==='line'?s.a:1;if(only<.004)return;
+      if(l.dots){this.dots(l,s,t,y);return}
+      const sig=this.mode==='line'?0:Math.min(4.2,s.b?.35+s.b*.75:0)*u*.62*(1-s.a),k=.965+.035*s.sc;
+      x.save();const ox=l.opp?W-this.pad:this.pad,oy=y+l.h/2;x.translate(ox,oy);x.scale(k,k);x.translate(-ox,-oy);
+      l.rows.forEach((r,j)=>this.row(r,y+j*fs*1.19+fs*.95,t,s,sig,only,l));
+      if(l.brows&&s.k>.01)l.brows.forEach((r,j)=>this.row(r,y+l.h+fs*.08+(j*1.22+.95)*r.fs-(1-s.k)*fs*.3,t,s,sig,only*smooth(s.k)*.86,l));
+      x.restore()});
+    if(this.mode==='page'){const g=x.createLinearGradient(0,0,0,H);g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(Math.min(.09,this.posy*.6),'#000');g.addColorStop(.8,'#000');g.addColorStop(1,'rgba(0,0,0,0)');
+      x.globalCompositeOperation='destination-in';x.fillStyle=g;x.fillRect(0,0,W,H);x.globalCompositeOperation='source-over'}
+  }
+  row(r,y,t,s,sig,mul,l){
+    const x=this.x,x0=r.right?this.W-this.pad-r.wid:this.pad;this.font(r.fs);
+    if(s.a<.01||sig>.35){this.blur(sig,(DIM+(1-DIM)*s.a*.4)*mul,o=>x.fillText(r.text,x0+o,y),.965+.035*s.sc);return}
+    const hi=(DIM+(1-DIM)*s.a)*mul,lo=DIM*mul,S=r.segs;
+    if(!this.word){x.fillStyle=`rgba(255,255,255,${hi})`;x.fillText(r.text,x0,y);return}
+    // One soft-edged highlight sweeps the row, driven by syllable times
+    const fade=r.fs*.55;let p=0;
+    if(r.cx){let c=0,T=0;for(const g of S){const w=g.x1-g.x0;T+=w;c+=w*clamp((t-g.s)/Math.max(.02,g.e-g.s),0,1)}p=T?c/T*r.wid:0}
+    else for(const g of S){if(t>=g.e)p=g.x1;else if(t>g.s){p=g.x0+(g.x1-g.x0)*(t-g.s)/Math.max(.02,g.e-g.s);break}else break}
+    if(p>=r.wid-.5||t>=S.at(-1).e)p=r.wid;
+    const f=p+fade*clamp(p/r.wid,0,1),A=`rgba(255,255,255,${hi})`,B=`rgba(255,255,255,${lo})`;
+    const paint=dx=>{if(p<=0)return B;if(p>=r.wid)return A;const q=r.rtl?[x0+r.wid-f+fade,x0+r.wid-f]:[x0+f-fade,x0+f],g=x.createLinearGradient(q[0]-dx,0,q[1]-dx,0);g.addColorStop(0,A);g.addColorStop(1,B);return g};
+    if(r.cx){x.fillStyle=paint(0);x.fillText(r.text,x0,y);return}
+    const lift=r.fs*.045;
+    for(const g of S){
+      const up=smooth((t-g.ws)/Math.max(.55,(g.we-g.ws)))*s.a;
+      if(!g.big||t<g.ws||t>g.we+.9){x.fillStyle=paint(0);x.fillText(g.t,x0+g.x0,y-lift*up);continue}
+      g.ch.forEach((c,i)=>{ // swell travels through the letters
+        const D=g.we-g.ws,q=(t-g.ws-(g.at+i)/g.wn*D*.45)/(D*.75+.25),e=q<=0||q>=1?0:Math.sin(Math.PI*Math.pow(q,.8))**1.4*g.big*s.a;
+        const mid=(g.at+i+.5)/g.wn-.12,z=1+.1*e,cx=x0+c.x+c.w/2+mid*r.fs*.1*e*Math.min(g.wn,5)/2,cy=y-lift*up-r.fs*.028*e;
+        x.save();x.translate(cx,cy);x.scale(z,z);x.fillStyle=paint(cx-c.w/2-(x0+c.x)+0);
+        const lx=-c.w/2;x.translate(lx-(x0+c.x),0);
+        if(e>.02){x.save();x.shadowColor=`rgba(255,255,255,${.62*e*mul})`;x.shadowBlur=r.fs*.3;x.shadowOffsetX=0;x.fillText(c.c,x0+c.x,0);x.restore()}
+        else x.fillText(c.c,x0+c.x,0);
+        x.restore()})}
+  }
+  dots(l,s,t,y){
+    const x=this.x,fs=this.fs,d=Math.max(.5,l.e-l.s),p=clamp((t-l.s)/d,0,1),left=l.e-t;if(s.a<.01)return;
+    let z=1+.07*Math.sin((t-l.s)*Math.PI*2/3.6-Math.PI/2);z*=smooth((t-l.s+.12)/.5);if(left<1.1)z*=left>.55?1+.22*smooth((1.1-left)/.55):1.22*smooth(left/.5);
+    const R=fs*.155,g=fs*.47;x.save();x.translate(this.pad+R+g,y+l.h*.5);x.scale(z,z);
+    for(let i=0;i<3;i++){x.fillStyle=`rgba(255,255,255,${(.28+.72*smooth(p*3.15-i))*s.a})`;x.beginPath();x.arc((i-1)*g,0,R,0,7);x.fill()}x.restore()}
+}
+
+/* ───────────── HEVC with alpha (Apple interoperability profile) ─────────────
+   WebCodecs encodes colour and alpha as two HEVC streams. We renumber the second as
+   auxiliary alpha layer 1 and write the VPS extension + SEI that Apple decoders expect. */
+const unesc=n=>{const o=[];let z=0;for(const b of n){if(z>=2&&b===3){z=0;continue}o.push(b);z=b?0:z+1}return Uint8Array.from(o)};
+function esc(a){const o=new Uint8Array(a.length*1.5+4|0);let k=0,z=0;for(let i=0;i<a.length;i++){const b=a[i];if(z>=2&&b<=3){o[k++]=3;z=0}o[k++]=b;z=b?0:z+1}return o.slice(0,k)}
+class Bits{constructor(b){this.b=b;this.p=0}
+  u(n){let v=0;while(n--){v=v*2+(this.b[this.p>>3]>>(7-(this.p&7))&1);this.p++}return v}
+  ue(){let n=0;while(!this.u(1)){if(++n>32)throw Error('bad video header')}return 2**n-1+this.u(n)}
+  se(){const v=this.ue();return v&1?(v+1)/2:-v/2}
+  str(a,b){let s='';for(let i=a;i<b;i++)s+=this.b[i>>3]>>(7-(i&7))&1;return s}
+  end(){let i=this.b.length*8-1;while(!(this.b[i>>3]>>(7-(i&7))&1))i--;return i}} // position of the stop bit
+const pack=s=>{s+='1';while(s.length%8)s+='0';const o=new Uint8Array(s.length/8);for(let i=0;i<o.length;i++)o[i]=parseInt(s.substr(i*8,8),2);return o};
+const bin=(v,n)=>v.toString(2).padStart(n,'0'),ueb=v=>{const s=(v+1).toString(2);return'0'.repeat(s.length-1)+s};
+const nal=(type,layer,body)=>{const e=esc(body),o=new Uint8Array(e.length+2);o[0]=type<<1;o[1]=layer<<3|1;o.set(e,2);return o};
+function parseSPS(n){
+  const b=new Bits(unesc(n.subarray(2))),r={};b.u(4);if(b.u(3))throw Error('temporal layers not supported');b.u(1);r.ptl=b.str(b.p,b.p+96);b.p+=96;
+  r.idAt=b.p;if(b.ue())throw Error('unexpected SPS id');r.idEnd=b.p;r.chroma=b.ue();r.sep=r.chroma===3?b.u(1):0;r.w=b.ue();r.h=b.ue();r.win=b.u(1)?[b.ue(),b.ue(),b.ue(),b.ue()]:null;
+  b.ue();b.ue();const pl=b.ue()+4,all=b.u(1);r.dpb=b.ue();b.ue();b.ue();
+  const mn=b.ue()+3,ctb=mn+b.ue();r.ctbs=Math.ceil(r.w/2**ctb)*Math.ceil(r.h/2**ctb);b.ue();b.ue();b.ue();b.ue();
+  if(b.u(1)&&b.u(1))for(let s=0;s<4;s++)for(let m=0;m<6;m+=s===3?3:1){if(!b.u(1))b.ue();else{if(s>1)b.se();for(let i=0;i<Math.min(64,1<<(4+2*s));i++)b.se()}}
+  b.u(1);r.sao=b.u(1);if(b.u(1)){b.u(8);b.ue();b.ue();b.u(1)}
+  const N=b.ue(),num=[];for(let i=0;i<N;i++){ // short-term reference sets
+    if(i&&b.u(1)){b.u(1);b.ue();let c=0;for(let j=0;j<=num[i-1];j++){const used=b.u(1);let d=1;if(!used)d=b.u(1);if(used||d)c++}num[i]=c}
+    else{const a=b.ue(),c=b.ue();for(let j=0;j<a+c;j++){b.ue();b.u(1)}num[i]=a+c}}
+  if(b.u(1)){const k=b.ue();for(let i=0;i<k;i++)b.u(pl+1)}
+  b.u(2);r.vuiAt=b.p;r.vui=b.u(1);if(r.vui){if(b.u(1)&&b.u(8)===255)b.u(32);if(b.u(1))b.u(1);r.sigAt=b.p;r.sig=b.u(1);if(r.sig){b.u(3);r.rangeAt=b.p;b.u(1);r.desc=b.u(1)}}
+  r.b=b;return r}
+function writeSPS(n,layer,full){
+  const r=parseSPS(n),b=r.b,end=b.end(),id=layer?'010':'1',S=(x,y)=>b.str(x,y),col=`101${full}1${bin(1,8).repeat(3)}`;let tail;
+  if(!r.vui)tail=S(r.idEnd,r.vuiAt)+'1'+'00'+'1'+col+'0'+'000'+'0'+'0'+'0'+S(r.vuiAt+1,end);
+  else if(!r.sig)tail=S(r.idEnd,r.sigAt)+'1'+col+S(r.sigAt+1,end);
+  else tail=S(r.idEnd,r.rangeAt)+full+(r.desc?S(r.rangeAt+1,end):'1'+bin(1,8).repeat(3)+S(r.rangeAt+2,end));
+  return{nal:nal(33,layer,pack(S(0,r.idAt)+id+tail)),info:r}}
+function parsePPS(n){const b=new Bits(unesc(n.subarray(2))),r={};if(b.ue()||b.ue())throw Error('unexpected PPS id');r.at=b.p;r.dep=b.u(1);r.outf=b.u(1);r.extra=b.u(3);b.u(2);b.ue();b.ue();b.se();b.u(2);if(b.u(1))b.ue();b.se();b.se();
+  r.cqp=b.u(1);b.u(3);r.tiles=b.u(1);r.wpp=b.u(1);if(r.tiles){const c=b.ue(),w=b.ue();if(!b.u(1))for(let i=0;i<c+w;i++)b.ue();b.u(1)}
+  r.lfs=b.u(1);r.dbo=0;r.dbd=0;if(b.u(1)){r.dbo=b.u(1);r.dbd=b.u(1);if(!r.dbd){b.se();b.se()}}
+  if(b.u(1))throw Error('PPS scaling lists not supported');b.u(1);b.ue();r.shx=b.u(1);r.b=b;
+  if(b.u(1)&&b.u(8))throw Error('PPS extensions not supported');return r}
+function writePPS(n){const r=parsePPS(n),b=r.b;return nal(34,1,pack('010010'+b.str(r.at,b.end())))}
+function alphaSlice(n,sps,pps){ // IDR slice → layer 1, PPS 1. The header grows by 2 bits, so it is re-aligned; the payload is copied as is.
+  const type=n[0]>>1&63;if(type!==19&&type!==20)throw Error('encoder returned a non-key frame');
+  const head=unesc(n.subarray(2,Math.min(n.length,1200))),b=new Bits(head);const first=b.u(1);b.u(1);const at=b.p;if(b.ue())throw Error('unexpected slice PPS');const after=b.p;let dep=0;
+  if(!first){if(pps.dep)dep=b.u(1);b.u(Math.ceil(Math.log2(sps.ctbs)))}
+  if(!dep){b.u(pps.extra);if(b.ue()!==2)throw Error('non-intra slice');if(pps.outf)b.u(1);if(sps.sep)b.u(2);
+    let sl=0,sc=0;if(sps.sao){sl=b.u(1);if(sps.chroma)sc=b.u(1)}
+    b.se();if(pps.cqp){b.se();b.se()}let dis=pps.dbd;if(pps.dbo&&b.u(1)){dis=b.u(1);if(!dis){b.se();b.se()}}
+    if(pps.lfs&&(sl||sc||!dis))b.u(1)}
+  if(pps.tiles||pps.wpp){const k=b.ue();if(k){const w=b.ue()+1;for(let i=0;i<k;i++)b.u(w)}}
+  if(pps.shx){const k=b.ue();b.u(8*k)}
+  const hs=b.str(0,at)+'010'+b.str(after,b.p);if(!b.u(1))throw Error('slice header mismatch');while(b.p&7)b.u(1);
+  // map unescaped header length back to the escaped NAL
+  const need=b.p>>3;let i=2,got=0,z=0;while(got<need){if(z>=2&&n[i]===3){z=0;i++;continue}z=n[i]?0:z+1;got++;i++}
+  if(z>=2&&n[i]===3)i++;
+  const h=pack(hs),he=esc(h),rest=n.subarray(i);
+  // guard the seam between new header and copied payload
+  let tz=0;for(let k=he.length-1;k>=0&&!he[k];k--)tz++;let lz=0;while(lz<2&&!rest[lz])lz++;const fix=tz&&((tz>=2&&rest[0]<=3)||(tz===1&&rest[0]===0&&rest[1]<=3));
+  let body=rest;if(fix){const raw=unesc(rest),j=new Uint8Array(h.length+raw.length);j.set(h);j.set(raw,h.length);body=esc(j)}
+  const o=new Uint8Array(2+(fix?0:he.length)+body.length);o[0]=n[0]&~1;o[1]=8|(n[1]&7);if(fix)o.set(body,2);else{o.set(he,2);o.set(body,2+he.length)}return o}
+function writeVPS(s){ // same layout as Apple's own encoder
+  const w=s.win||[0,0,0,0],fw=ueb(w[0])+ueb(w[1])+ueb(w[2])+ueb(w[3]);
+  let v='0000'+'11'+bin(1,6)+'000'+'1'+'1'.repeat(16)+s.ptl+'0'+ueb(s.dpb)+'1'+'1'+bin(0,6)+'1'+'0'+'1';while(v.length%8)v+='1';
+  v+=s.ptl.slice(88)+'0'+'0001000000000000'+'000'+'1'+bin(1,6)+'1'+'0000'+'0'+'010'+'1'+'0'+'0'+'0'+'010'; // aux layer, AuxId 1, own layer set
+  v+='1'+'00'+'1'+'0'+'1'+bin(s.w,16)+bin(s.h,16)+'1'+'01'+'0000'+'0000'+'1'+fw+'1'+'1'+'1'+'0'+ueb(s.dpb)+'1'+'1'+'1'+'0'+'1'+'0'+'0';
+  return nal(32,0,pack(v))}
+const ALPHA_SEI=Uint8Array.from([0x4e,1,0xa5,4,0x10,0,0x7f,0x90,0x80]); // premultiplied, 0…255
+function splitNals(d,annexb){const o=[];
+  if(!annexb){const v=new DataView(d.buffer,d.byteOffset,d.length);let p=0;while(p+4<=d.length){const n=v.getUint32(p);if(!n||p+4+n>d.length)throw Error('bad video data');o.push(d.subarray(p+4,p+4+n));p+=4+n}return o}
+  let s=-1;for(let i=0;i+2<d.length;i++)if(!d[i]&&!d[i+1]&&d[i+2]===1){if(s>=0){let e=i;while(e>s&&!d[e-1])e--;o.push(d.subarray(s,e))}s=i+3;i+=2}if(s>=0)o.push(d.subarray(s));return o}
+function hvccNals(c){const o=[];let p=23;for(let a=0;a<c[22];a++){const n=c[p+1]<<8|c[p+2];p+=3;for(let i=0;i<n;i++){const l=c[p]<<8|c[p+1];o.push(c.subarray(p+2,p+2+l));p+=2+l}}return o}
+// Length-prefixed only if every length adds up exactly; a bare start-code check misfires on tiny frames.
+const isAnnexB=d=>{const v=new DataView(d.buffer,d.byteOffset,d.length);let p=0;while(p+4<=d.length){const n=v.getUint32(p);if(n<2)return true;p+=4+n}return p!==d.length};
+class AlphaJoin{ // feeds on both encoders' output, yields mp4 samples + hvcC
+  constructor(){this.ps=[{},{}];this.avcc=[false,false]}
+  config(k,desc){if(!desc)return;this.avcc[k]=true;for(const n of hvccNals(new Uint8Array(desc.buffer||desc,desc.byteOffset||0,desc.byteLength)))this.param(k,n)}
+  param(k,n){const t=n[0]>>1&63;if(t===33||t===34){const o=this.ps[k][t];if(o&&this.locked&&(o.length!==n.length||o.some((b,i)=>b!==n[i])))throw Error('encoder changed settings mid-clip');this.ps[k][t]=n.slice()}}
+  sample(c,a){
+    const pick=(k,d)=>splitNals(d,!this.avcc[k]&&isAnnexB(d)).filter(n=>{const t=n[0]>>1&63;if(t>=32)this.param(k,n);return t<32});
+    const cn=pick(0,c),an=pick(1,a);
+    if(!this.locked){for(const p of this.ps)if(!p[33]||!p[34])throw Error('encoder gave no headers');
+      const s0=writeSPS(this.ps[0][33],0,0),s1=writeSPS(this.ps[1][33],1,1);parsePPS(this.ps[0][34]);this.sps=s1.info;this.pps=parsePPS(this.ps[1][34]);
+      if(s0.info.w!==s1.info.w||s0.info.h!==s1.info.h)throw Error('layer sizes differ');
+      this.hvcc=hvcC(s0.info.ptl,[[32,[writeVPS(s0.info)]],[33,[s0.nal,s1.nal]],[34,[this.ps[0][34],writePPS(this.ps[1][34])]],[39,[ALPHA_SEI]]]);this.locked=true}
+    if(!cn.length||!an.length||cn.some(n=>{const t=n[0]>>1&63;return t!==19&&t!==20}))throw Error('encoder returned a non-key frame');
+    const all=[...cn,...an.map(n=>alphaSlice(n,this.sps,this.pps))],o=new Uint8Array(all.reduce((q,n)=>q+4+n.length,0)),v=new DataView(o.buffer);let p=0;
+    for(const n of all){v.setUint32(p,n.length);o.set(n,p+4);p+=4+n.length}return o}
+}
+function hvcC(ptl,arrs){const o=[1];for(let i=0;i<96;i+=8)o.push(parseInt(ptl.substr(i,8),2));o.push(0xf0,0,0xfc,0xfd,0xf8,0xf8,0,0,0x0f,arrs.length);
+  for(const[t,ns]of arrs){o.push(0x80|t,0,ns.length);for(const n of ns)o.push(n.length>>8,n.length&255,...n)}return Uint8Array.from(o)}
+
+/* ───────────── MP4 / MOV writer ───────────── */
+const enc=s=>Uint8Array.from(s,c=>c.charCodeAt(0)),u32=(...a)=>{const o=new Uint8Array(a.length*4),v=new DataView(o.buffer);a.forEach((n,i)=>v.setUint32(i*4,n));return o},u16=(...a)=>Uint8Array.from(a.flatMap(n=>[n>>8&255,n&255]));
+const cat=a=>{const o=new Uint8Array(a.reduce((q,b)=>q+b.length,0));let p=0;for(const b of a){o.set(b,p);p+=b.length}return o};
+const box=(t,...b)=>{const c=cat(b);return cat([u32(c.length+8),enc(t),c])};
+function mux(parts,sizes,{W,H,fps,mov,hvcc}){ // parts: Blobs or byte arrays, in order; one track, all keyframes
+  const n=sizes.length,ts=fps*1000,dur=n*1000,data=sizes.reduce((a,b)=>a+b,0),mat=u32(65536,0,0,0,65536,0,0,0,0x40000000);
+  const ftyp=mov?box('ftyp',enc('qt  '),u32(0),enc('qt  ')):box('ftyp',enc('mp42'),u32(1),enc('isommp41mp42muxa'));
+  const color=mov?box('colr',enc('nclc'),u16(1,1,1)):box('colr',enc('nclx'),u16(1,1,1),Uint8Array.of(0));
+  const name=enc(mov?'Apple ProRes 4444':'HEVC'),cn=new Uint8Array(32);cn[0]=name.length;cn.set(name,1);
+  const entry=box(mov?'ap4h':'hvc1',new Uint8Array(6),u16(1),new Uint8Array(4),mov?enc('appl'):new Uint8Array(4),u32(0,mov?1023:0),u16(W,H),u32(0x480000,0x480000,0),u16(1),cn,u16(mov?32:24,65535),...(mov?[]:[box('hvcC',hvcc)]),box('fiel',Uint8Array.of(1,0)),color,box('pasp',u32(1,1)));
+  const big=data>4e9;
+  const moov=off=>box('moov',box('mvhd',u32(0,0,0,ts,dur,65536),u16(256,0),u32(0,0),mat,u32(0,0,0,0,0,0,2)),
+    box('trak',box('tkhd',u32(mov?15:3,0,0,1,0,dur,0,0),u16(0,0,0,0),mat,u32(W*65536,H*65536)),box('edts',box('elst',u32(0,1,dur,0,65536))),
+     box('mdia',box('mdhd',u32(0,0,0,ts,dur),u16(0x55c4,0)),box('hdlr',u32(0),mov?enc('mhlr'):u32(0),enc('vide'),u32(0,0,0),mov?Uint8Array.of(12,...enc('VideoHandler')):enc('VideoHandler\0')),
+      box('minf',box('vmhd',u32(1),u32(0,0)),...(mov?[box('hdlr',u32(0),enc('dhlrurl '),u32(0,0,0),Uint8Array.of(11,...enc('DataHandler')))]:[]),box('dinf',box('dref',u32(0,1),box('url ',u32(1)))),
+       box('stbl',box('stsd',u32(0,1),entry),box('stts',u32(0,1,n,1000)),box('stsc',u32(0,1,1,n,1)),box('stsz',u32(0,0,n,...[]),cat(chunkU32(sizes))),big?box('co64',u32(0,1,Math.floor(off/2**32),off>>>0)):box('stco',u32(0,1,off))))))) ;
+  const hd=big?16:8,m=moov(0),off=ftyp.length+m.length+hd;
+  const mh=big?cat([u32(1),enc('mdat'),u32(Math.floor((data+16)/2**32),(data+16)>>>0)]):cat([u32(data+8),enc('mdat')]);
+  return new Blob([ftyp,moov(off),mh,...parts],{type:mov?'video/quicktime':'video/mp4'})}
+const chunkU32=a=>{const o=[];for(let i=0;i<a.length;i+=5000)o.push(u32(...a.slice(i,i+5000)));return o};
+
+/* ───────────── ProRes 4444 encoder (runs in workers) ─────────────
+   White, premultiplied: luma = alpha, chroma neutral, lossless 16-bit alpha channel. */
+function proresWorker(){
+  const SCAN=[0,1,8,9,2,3,10,11,16,17,24,25,18,19,26,27,4,5,12,20,13,6,7,14,21,28,29,22,15,23,30,31,32,33,40,48,41,34,35,42,49,56,57,50,43,36,37,44,51,58,59,52,45,38,39,46,53,60,61,54,47,55,62,63];
+  const DCB=[4,0x28,0x28,0x4d,0x4d,0x70,0x70],RUN=[6,6,5,5,4,0x29,0x29,0x29,0x29,0x28,0x28,0x28,0x28,0x28,0x28,0x4c],LEV=[4,10,5,6,4,0x28,0x28,0x28,0x28,0x4c];
+  const QM=4,QS=3,C=new Float32Array(64);for(let k=0;k<8;k++)for(let n=0;n<8;n++)C[k*8+n]=Math.cos((2*n+1)*k*Math.PI/16)*(k?.5:Math.SQRT1_2/2);
+  let buf=new Uint8Array(1<<20),pos=0,acc=0,nb=0;
+  const put=(n,v)=>{while(n>0){const k=Math.min(n,8-nb),s=n-k;acc=acc<<k|(v>>>s&((1<<k)-1));nb+=k;n-=k;if(nb===8){buf[pos++]=acc;acc=0;nb=0}}};
+  const flush=()=>{if(nb)put(8-nb,0)};
+  const vlc=(cb,v)=>{const sw=(cb&3)+1,ri=cb>>5,ex=cb>>2&7,lim=sw<<ri;if(v>=lim){v-=lim-(1<<ex);const e=31-Math.clz32(v);put(e-ex+sw,0);put(e+1,v)}else{const e=v>>ri;if(e)put(e,0);put(1,1);if(ri)put(ri,v&((1<<ri)-1))}};
+  const code=x=>x*2^(x>>31);
+  const Y=new Float32Array(256);for(let a=0;a<256;a++)Y[a]=64+a*876/255;
+  const co=new Int32Array(64*32),tmp=new Float32Array(64);
+  const dc0=-Math.round((512-64)*32/(QM*QS)); // black
+  function planes(nblk,flat){
+    let prev=co[0],sign=0,cb=5;vlc(0xb8,code(prev));
+    for(let i=1;i<nblk;i++){const d=co[i*64],df=d-prev,ns=df>>31,c=code((df^sign)-sign);vlc(DCB[cb],c);cb=Math.min(c,6);sign=ns;prev=d}
+    if(!flat){let pr=4,pl=2,run=0;for(let i=1;i<64;i++)for(let k=SCAN[i],e=nblk*64;k<e;k+=64){const l=co[k];if(l){const a=Math.abs(l);vlc(RUN[pr],run);vlc(LEV[pl],a-1);put(1,l<0?1:0);pr=Math.min(run,15);pl=Math.min(a,9);run=0}else run++}}
+    flush()}
+  const blank={};
+  onmessage=({data:{i,a,W,H}})=>{
+    a=new Uint8Array(a);const mw=Math.ceil(W/16),mh=Math.ceil(H/16),need=W*H*4+1e6;if(buf.length<need)buf=new Uint8Array(need);pos=0;acc=nb=0;
+    const w16=v=>{buf[pos++]=v>>8&255;buf[pos++]=v&255},w32=v=>{w16(v>>>16);w16(v&65535)};
+    w32(0);w32(0x69637066);const hp=pos;w16(148);w16(1);w32(0x6170706c);w16(W);w16(H);buf[pos++]=3<<6;buf[pos++]=0;buf[pos++]=1;buf[pos++]=1;buf[pos++]=1;buf[pos++]=2;buf[pos++]=0;buf[pos++]=3;for(let k=0;k<128;k++)buf[pos++]=QM;
+    const pp=pos;const sl=[];for(let x=0,n=8;x<mw;x+=n){while(mw-x<n)n>>=1;sl.push([x,n])}
+    buf[pos++]=0x40;w32(0);w16(sl.length*mh);buf[pos++]=3<<4;let tab=pos;pos+=sl.length*mh*2;
+    for(let y=0;y<mh;y++)for(const[mx,n]of sl){
+      const s0=pos,x0=mx*16,y0=y*16,x1=Math.min(W,x0+n*16),y1=Math.min(H,y0+16);let any=0;
+      for(let r=y0;r<y1&&!any;r++)for(let c=r*W+x0,e=r*W+x1;c<e;c++)if(a[c]){any=1;break}
+      if(!any&&blank[n]){buf.set(blank[n],pos);pos+=blank[n].length}
+      else{
+        pos+=8;let p0=pos,flat=true;const nb4=n*4;
+        for(let b=0;b<nb4;b++){const bx=x0+(b>>2)*16+(b&1)*8,by=y0+(b>>1&1)*8,o=b*64;let nz=0,same=true;const f=a[Math.min(by,H-1)*W+Math.min(bx,W-1)];
+          for(let r=0;r<8;r++){const q=Math.min(by+r,H-1)*W;for(let c=0;c<8;c++){const v=a[q+Math.min(bx+c,W-1)];if(v!==f)same=false;tmp[r*8+c]=Y[v]-512}}
+          if(same){co.fill(0,o,o+64);co[o]=Math.round((Y[f]-512)*32/(QM*QS));continue}
+          flat=false;const m=new Float32Array(64);
+          for(let r=0;r<8;r++)for(let k=0;k<8;k++){let s=0;for(let c=0;c<8;c++)s+=tmp[r*8+c]*C[k*8+c];m[r*8+k]=s}
+          for(let k=0;k<8;k++)for(let c=0;c<8;c++){let s=0;for(let r=0;r<8;r++)s+=m[r*8+c]*C[k*8+r];const z=s*4/(QM*QS);co[o+k*8+c]=k|c?Math.trunc(z+(z<0?-.4:.4)):Math.round(z)}}
+        planes(nb4,flat);const ly=pos-p0;p0=pos;for(let b=0;b<nb4;b++)co[b*64]=0;planes(nb4,true);const lc=pos-p0;buf.copyWithin(pos,p0,pos);pos+=lc;
+        let prev=65535,run=0,firstPx=true;const sr=()=>{if(run){put(1,0);if(run<16)put(4,run);else put(15,run)}else put(1,1)};
+        for(let r=0;r<16;r++){const q=Math.min(y0+r,H-1)*W;for(let c=0;c<n*16;c++){const v=a[q+Math.min(x0+c,W-1)]*257;
+          if(firstPx||v!==prev){if(!firstPx)sr();firstPx=false;let d=v-prev&65535;if(d>=65536-64)d-=65536;if(d<-64||d>64||!d){put(1,1);put(16,d&65535)}else{put(1,0);put(6,Math.abs(d)-1);put(1,d<0?1:0)}prev=v;run=0}else run++}}
+        sr();flush();
+        const e=pos;pos=s0;buf[pos++]=64;buf[pos++]=QS;w16(ly);w16(lc);w16(lc);pos=e;if(!any)blank[n]=buf.slice(s0,e)}
+      const e=pos;pos=tab;w16(e-s0);tab=pos;pos=e}
+    const e=pos;pos=pp+1;w32(e-pp);pos=0;w32(e);const out=buf.slice(0,e).buffer;postMessage({i,out},[out]);
+  }
+}
+
+/* ───────────── Export ───────────── */
+class Unsupported extends Error{}
+const alphaOf=(cv,W,H)=>{const d=new Uint32Array(cv.getContext('2d').getImageData(0,0,W,H).data.buffer),a=new Uint8Array(W*H);for(let i=0;i<a.length;i++)a[i]=d[i]>>>24;return a};
+const LUM=Uint8Array.from({length:256},(_,a)=>Math.round(16+a*219/255));
+async function hevcConfig(W,H,fps){
+  if(!window.VideoEncoder||!window.VideoFrame)throw new Unsupported('no encoder');
+  for(const lv of[W*H*fps>7e7?153:150,153,156,123,120]){const bitrate=Math.round(W*H*fps*.32),c={codec:`hvc1.1.6.L${lv}.B0`,width:W,height:H,framerate:fps,bitrate,hardwareAcceleration:'no-preference',hevc:{format:'hevc'}};
+    try{const s=await VideoEncoder.isConfigSupported(c);if(s.supported)return c}catch{}}
+  throw new Unsupported('no HEVC encoder')}
+async function exportMP4(page,o,tick){
+  const{W,H,fps,n,start}=o,cfg=await hevcConfig(W,H,fps),join=new AlphaJoin(),got=[new Map,new Map];let err=null;
+  const es=[0,1].map(k=>{const e=new VideoEncoder({error:x=>err=x,output:(c,m)=>{try{if(m?.decoderConfig?.description)join.config(k,m.decoderConfig.description);const d=new Uint8Array(c.byteLength);c.copyTo(d);got[k].set(c.timestamp,d)}catch(x){err=x}}});e.configure(cfg);return e});
+  const sizes=[],parts=[];let done=0;const stamp=i=>Math.round(i*1e6/fps);
+  const drain=()=>{while(done<n){const t=stamp(done),c=got[0].get(t),a=got[1].get(t);if(!c||!a)return;got[0].delete(t);got[1].delete(t);const s=join.sample(c,a);parts.push(s);sizes.push(s.length);done++}};
+  try{
+    for(let i=0;i<n;i++){
+      if(o.stop())throw Error('stopped');
+      const a=alphaOf(page.at(start+i/fps),W,H),N=W*H;
+      for(const k of[0,1]){const b=new Uint8Array(N*3/2).fill(128,N);if(k)b.set(a);else for(let j=0;j<N;j++)b[j]=LUM[a[j]];
+        const f=new VideoFrame(b,{format:'NV12',codedWidth:W,codedHeight:H,timestamp:stamp(i),duration:Math.round(1e6/fps),colorSpace:{primaries:'bt709',transfer:'bt709',matrix:'bt709',fullRange:false}});
+        es[k].encode(f,{keyFrame:true});f.close()}
+      let w=0;while(!err&&Math.max(es[0].encodeQueueSize,es[1].encodeQueueSize,i+1-done)>6){drain();await sleep(w<20?1:8);if(++w>2500)throw Error('the encoder stalled')
+        if(i+1-done>6&&w>60&&!es[0].encodeQueueSize&&!es[1].encodeQueueSize)break}
+      if(err)throw err;drain();if(i%4===0){tick(i/n);await sleep(0)}}
+    await Promise.all(es.map(e=>e.flush()));if(err)throw err;drain();if(done<n)throw Error('the encoder dropped frames');
+  }finally{es.forEach(e=>{try{e.close()}catch{}})}
+  return mux(parts,sizes,{W,H,fps,hvcc:join.hvcc})}
+async function exportMOV(page,o,tick){
+  const{W,H,fps,n,start}=o,url=URL.createObjectURL(new Blob([`(${proresWorker})()`],{type:'text/javascript'}));
+  const k=clamp((navigator.hardwareConcurrency||4)-1,1,4),free=[],ws=[],parts=new Array(n),sizes=new Array(n);let wake=()=>{},err=null,left=n;
+  for(let i=0;i<k;i++){const w=new Worker(url);w.onmessage=({data})=>{sizes[data.i]=data.out.byteLength;parts[data.i]=new Blob([data.out]);left--;free.push(w);wake()};w.onerror=e=>{err=Error(e.message||'encoder failed');wake()};ws.push(w);free.push(w)}
+  try{for(let i=0;i<n;i++){if(o.stop())throw Error('stopped');while(!free.length&&!err)await new Promise(r=>wake=r);if(err)throw err;
+      const a=alphaOf(page.at(start+i/fps),W,H);free.pop().postMessage({i,a:a.buffer,W,H},[a.buffer]);if(i%2===0){tick(i/n);await sleep(0)}}
+    while(left&&!err)await new Promise(r=>wake=r);if(err)throw err;
+  }finally{ws.forEach(w=>w.terminate());URL.revokeObjectURL(url)}
+  return mux(parts,sizes,{W,H,fps,mov:true})}
+
+/* Plays the finished file back on this device and reads pixels, to prove it is see-through. */
+async function verify(v,want,W,H){
+  const wait=(ev,ms)=>new Promise((ok,no)=>{const t=setTimeout(()=>no(Error('timeout')),ms);v.addEventListener(ev,()=>{clearTimeout(t);ok()},{once:true});v.addEventListener('error',()=>{clearTimeout(t);no(Error('unplayable'))},{once:true})});
+  if(v.readyState<2){const p=wait('loadeddata',8000);v.load();v.play().catch(()=>{});await p}
+  v.pause();const p=wait('seeked',6000);v.currentTime=want.t+.004;await p;await sleep(250);
+  const c=document.createElement('canvas');c.width=W/4;c.height=H/4;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(v,0,0,c.width,c.height);
+  const d=x.getImageData(0,0,c.width,c.height).data;let clear=0,solid=0;for(let i=3;i<d.length;i+=4){if(d[i]<12)clear++;if(d[i]>150)solid++}
+  const N=d.length/4;return clear>N*.05&&(solid>0||!want.ink)}
+
+/* ───────────── UI ───────────── */
+const S={song:null,L:null,shape:'1080x1920',mode:'page',fps:'30',fmt:'mp4',playing:false,t:0,file:null,busy:false,tap:0};
+let pv=null,req=0;
+try{const o=JSON.parse(localStorage.lyricOverlay||'{}');for(const k of['shape','mode','fps','fmt'])if(document.querySelector(`#${k} [data-v="${o[k]}"]`))S[k]=o[k];for(const k of['size','posy'])if(o[k])$(k).value=o[k]}catch{}
+const keep=()=>{try{localStorage.lyricOverlay=JSON.stringify({shape:S.shape,mode:S.mode,fps:S.fps,fmt:S.fmt,size:$('size').value,posy:$('posy').value})}catch{}};
+const parseT=s=>{s=s.trim().replace(',','.');if(!/^(\d+:){0,2}\d+(\.\d+)?$/.test(s))return NaN;return s.split(':').reduce((a,b)=>a*60+ +b,0)};
+const fmtT=(t,d=1)=>{const k=10**d;t=Math.round(t*k)/k;const m=Math.floor(t/60),s=(t-m*60).toFixed(d).padStart(d?3+d:2,'0');return m+':'+s.replace(/\.0+$/,'')};
+const songEnd=()=>Math.max(S.song.ms/1000||0,S.L.lines.at(-1).e+1);
+const clip=()=>{const a=parseT($('start').value),b=parseT($('end').value);return a>=0&&b>a+.2?[a,Math.min(b,Math.max(songEnd(),a+1))]:null};
+const say=(t,bad)=>{$('msg').innerHTML='';if(t){const p=document.createElement('p');p.className='msg'+(bad?' bad':'');p.textContent=t;$('msg').append(p)}};
+const dims=()=>S.shape.split('x').map(Number);
+function build(){if(!S.L)return;const[W,H]=dims(),k=.5;pv=new Page(S.L,{W:W*k,H:H*k,size:+$('size').value,mode:S.mode,posy:+$('posy').value,nudge:+$('nudge').value});$('cv').width=W*k;$('cv').height=H*k;paint()}
+function paint(){if(!pv)return;const c=$('cv').getContext('2d');c.clearRect(0,0,c.canvas.width,c.canvas.height);c.drawImage(pv.at(S.t),0,0);const r=clip();if(r)$('seek').value=(S.t-r[0])/(r[1]-r[0])}
+function marks(){const r=clip();$('make').disabled=!r||S.busy;document.querySelectorAll('#lines button').forEach((b,i)=>{const l=S.L.lines[i];b.classList.toggle('in',!!r&&l.s<r[1]-.05&&l.e>r[0]+.05)})}
+function setClip(a,b){$('start').value=fmtT(a);$('end').value=fmtT(b);S.t=a;stale();marks();paint()}
+function stale(){if(S.file&&!S.busy){S.file=null;$('out').hidden=true;$('outv').innerHTML=''}}
+let last=0;function loop(n){if(!S.playing)return;const r=clip(),dt=Math.min(.1,(n-last)/1000);last=n;if(r){S.t+=dt;if(S.t>=r[1])S.t=r[0];paint()}requestAnimationFrame(loop)}
+function play(p){S.playing=p;$('play').textContent=p?'Pause':'Play';if(p){last=performance.now();requestAnimationFrame(loop)}}
+$('play').onclick=()=>play(!S.playing);
+$('seek').oninput=()=>{play(false);const r=clip();if(r){S.t=r[0]+$('seek').value*(r[1]-r[0]);paint()}};
+for(const k of['start','end']){$(k).oninput=()=>{stale();marks();const r=clip();if(r){S.t=r[0];paint()}};$(k).onblur=()=>{const t=parseT($(k).value);if(t>=0)$(k).value=fmtT(t)}}
+$('len').onclick=e=>{const v=e.target.dataset.v;if(!v)return;const a=parseT($('start').value)||0;v==='all'?setClip(0,songEnd()):setClip(a,Math.min(a+ +v,Math.max(songEnd(),a+1)))};
+for(const k of['shape','mode','fps','fmt'])$(k).onclick=e=>{const v=e.target.dataset.v;if(v){S[k]=v;press();keep();stale();if(k!=='fps'&&k!=='fmt')build()}};
+for(const k of['size','posy','nudge'])$(k).oninput=()=>{$('nv').textContent=(+$('nudge').value>0?'+':'')+$('nudge').value+' ms';keep();stale();build()};
+function press(){for(const k of['shape','mode','fps','fmt'])for(const b of $(k).children)b.setAttribute('aria-pressed',b.dataset.v===S[k]);
+  $('fmtnote').textContent=S.fmt==='mp4'?'A real MP4 with an alpha channel (HEVC). Small files. Works in Apple apps and editors that read HEVC with alpha.':'Use this if your editor shows black behind the MP4. The files are very large, so keep clips short.'}
+$('search').onsubmit=async e=>{e.preventDefault();const q=$('q').value.trim();if(!q)return;$('q').blur();const id=++req;say('Searching…');$('songs').innerHTML='';play(false);$('edit').hidden=true;
+  try{const s=await findSongs(q);if(id!==req)return;if(!s.length)return say('No matches. Try the song title plus the artist.',1);say('');
+    for(const g of s){const b=document.createElement('button'),i=document.createElement('img'),d=document.createElement('div'),t=document.createElement('span'),u=document.createElement('span'),m=document.createElement('span');
+      i.alt='';if(/^https:/.test(g.art||''))i.src=g.art;t.textContent=g.title;u.textContent=[g.artist,g.album].filter(Boolean).join(' · ');u.className='s';m.className='t';m.textContent=g.ms?fmtT(g.ms/1000,0):'';d.append(t,u);b.append(i,d,m);b.onclick=()=>choose(g);$('songs').append(b)}
+  }catch{if(id===req)say('Could not reach the song search. Check your connection and try again.',1)}};
+async function choose(g){const id=++req;say('Getting Apple Music lyrics…');scrollTo({top:0,behavior:'smooth'});
+  try{const L=await getLyrics(g,t=>id===req&&say(t));if(id!==req)return;S.song=g;S.L=L;S.tap=0;say('');$('songs').innerHTML='';$('nudge').value=0;$('nv').textContent='0 ms';
+    $('title').textContent=g.title+' – '+g.artist;$('kind').hidden=L.word;$('kind').textContent='Apple only has line-by-line timing for this song, so whole lines light up instead of words.';
+    $('lines').innerHTML='';L.lines.forEach((l,i)=>{const b=document.createElement('button'),t=document.createElement('time'),s=document.createElement('span');t.textContent=fmtT(l.s);s.textContent=l.text;b.append(t,s);
+      b.onclick=()=>{const r=clip();if(S.tap&&l.s>=S.from){S.tap=0;setClip(r?r[0]:S.from,l.e+.4)}else{S.tap=1;S.from=l.s;const a=Math.max(0,l.s-.4);setClip(a,Math.max(l.e+.4,a+1))}};$('lines').append(b)});
+    $('edit').hidden=false;stale();const a=Math.max(0,L.lines[0].s-.5);setClip(a,Math.min(a+15,songEnd()));build();play(true);
+  }catch(e){if(id===req)say(e.message,1)}}
+$('make').onclick=async()=>{
+  if(S.busy){S.cancel=true;return}
+  const r=clip();if(!r)return;const[W,H]=dims(),fps=+S.fps,n=Math.max(1,Math.round((r[1]-r[0])*fps));play(false);stale();S.busy=true;S.cancel=false;$('make').textContent='Cancel';$('prog').hidden=false;$('out').hidden=true;
+  let lock=null;try{lock=await navigator.wakeLock?.request('screen')}catch{}
+  const t0=performance.now(),tick=p=>{$('pb').style.width=p*100+'%';const s=(performance.now()-t0)/1000;$('pt').textContent=`${Math.round(p*100)}%`+(p>.05?` · about ${Math.ceil(s/p-s)} sec left`:'')+' · keep this page open'};
+  const o={W,H,fps,n,start:r[0],stop:()=>S.cancel},mk=()=>new Page(S.L,{W,H,size:+$('size').value,mode:S.mode,posy:+$('posy').value,nudge:+$('nudge').value});
+  let kind=S.fmt,note='';
+  try{let blob;tick(0);
+    if(kind==='mp4')try{blob=await exportMP4(mk(),o,tick)}catch(e){if(e.message==='stopped')throw e;
+      note=e instanceof Unsupported?(window.isSecureContext?'This browser cannot encode HEVC, so this is a ProRes 4444 MOV instead.':'MP4 needs the page to be opened from an https address, so this is a ProRes 4444 MOV instead.'):`The MP4 encoder failed (${e.message}), so this is a ProRes 4444 MOV instead.`;kind='mov'}
+    if(!blob)blob=await exportMOV(mk(),o,tick);
+    const nm=(S.song.title+' lyrics').replace(/[^\p{L}\p{N} _-]/gu,'').trim()+'.'+kind;S.file=new File([blob],nm,{type:blob.type});window._last=S.file;
+    $('prog').hidden=true;$('out').hidden=false;const size=blob.size>1e6?(blob.size/1e6).toFixed(blob.size>1e7?0:1)+' MB':Math.ceil(blob.size/1e3)+' KB';
+    const ck=$('check');ck.className='msg';ck.textContent=[note,`${size}. Checking transparency…`].filter(Boolean).join(' ');
+    const box=document.createElement('div');box.id='stage';const v=document.createElement('video');v.muted=v.playsInline=v.loop=v.controls=true;v.src=URL.createObjectURL(blob);v.style.background='none';box.style.cssText=getComputedStyle($('stage')).cssText;box.append(v);$('outv').replaceChildren(box);
+    for(const[k,q]of Object.entries({borderRadius:'16px',overflow:'hidden',display:'flex',justifyContent:'center',background:'linear-gradient(135deg,#7a2ff7,#f0365f 55%,#ff9b3d)'}))box.style[k]=q;v.style.maxWidth='100%';v.style.maxHeight='62vh';
+    const l=S.L.lines.find(l=>l.e>r[0]+.3&&l.s<r[1]-.3),mid=l?clamp((Math.max(l.s,r[0])+Math.min(l.e,r[1]))/2-r[0],0,(n-1)/fps):0;
+    try{const ok=await verify(v,{t:Math.floor(mid*fps)/fps,ink:!!l},W,H);ck.className='msg '+(ok?'ok':'bad');ck.textContent=[note,ok?`${size}. Transparency checked on this device.`:`${size}. This device played it without transparency. Try the other format.`].filter(Boolean).join(' ');v.currentTime=0;v.play().catch(()=>{})}
+    catch{ck.textContent=[note,`${size}. This browser could not play it back, so transparency was not checked.`].filter(Boolean).join(' ')}
+  }catch(e){$('prog').hidden=e.message==='stopped';if(e.message!=='stopped')$('pt').textContent='Export failed: '+e.message}
+  finally{S.busy=false;$('make').textContent='Make video';marks();try{lock?.release()}catch{}}};
+$('save').onclick=async()=>{if(!S.file)return;
+  if(navigator.canShare?.({files:[S.file]}))try{await navigator.share({files:[S.file]});return}catch(e){if(e.name==='AbortError')return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(S.file);a.download=S.file.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),6e4)};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)play(false)});
+press();
+</script>
+</body>
+</html>
