@@ -53,6 +53,7 @@ button:disabled{opacity:.35}
 .s{color:var(--dim);font-size:14px}
 .t{color:var(--dim);font-size:14px;flex:none;font-variant-numeric:tabular-nums}
 #songs svg{width:16px;height:16px;color:rgba(235,235,245,.35);margin-left:-4px}
+#seen b{display:block;font-size:20px;line-height:1.2;font-variant-numeric:tabular-nums}
 /* notification pill */
 #msg{position:fixed;z-index:9;top:calc(env(safe-area-inset-top) + 10px);left:16px;right:16px;display:flex;justify-content:center;pointer-events:none}
 #msg p{display:flex;align-items:center;gap:12px;margin:0;max-width:528px;padding:10px 22px 10px 10px;border-radius:32px;background:rgba(38,38,42,.82);-webkit-backdrop-filter:blur(24px) saturate(1.6);backdrop-filter:blur(24px) saturate(1.6);border:1px solid var(--edge);box-shadow:0 10px 34px rgba(0,0,0,.5);color:#fff;font-size:15px;animation:drop .4s cubic-bezier(.2,1.2,.4,1)}
@@ -131,6 +132,7 @@ body[data-tab=export].done #player{display:none}
     <button id="go">Find</button>
   </form>
   <div id="songs" class="card"></div>
+  <div id="seen" class="card note" hidden><span class="ic"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.500"/><path d="M2.500 19.500c0-3.600 2.900-6 6.500-6s6.500 2.400 6.500 6M15.500 4.800a3.500 3.500 0 0 1 0 6.400M18 14c2.200.8 3.500 2.800 3.500 5.500"/></svg></span><div><b id="seenn"></b><span id="seent" class="cut s"></span></div></div>
 </section>
 
 <section id="edit" hidden>
@@ -660,7 +662,9 @@ press();labels();play(false);tab('search');
 // Anonymous visitor count, live site only: adds one to public totals, sends nothing about the song or the person. See README.md.
 if(location.hostname==='elijahinfocus.github.io'){const hit=k=>fetch('https://abacus.jasoncameron.dev/hit/lyric-overlay-q7m4x/'+k,{credentials:'omit',referrerPolicy:'no-referrer'});
   hit('visits').catch(()=>{});hit('day-'+new Date().toISOString().slice(0,10)).catch(()=>{});
-  try{if(!localStorage.lyricSeen)hit('people').then(r=>{if(r.ok)localStorage.lyricSeen=1}).catch(()=>{})}catch{}}
+  let old=0;try{old=localStorage.lyricSeen}catch{}
+  (old?fetch('https://abacus.jasoncameron.dev/get/lyric-overlay-q7m4x/people',{credentials:'omit',referrerPolicy:'no-referrer'}):hit('people')).then(async r=>{if(!r.ok)return;try{localStorage.lyricSeen=1}catch{}
+    const n=(await r.json()).value;if(n>0){$('seenn').textContent=n.toLocaleString();$('seent').textContent=n===1?'person has visited':'people have visited';$('seen').hidden=false}}).catch(()=>{})}
 </script>
 </body>
 </html>
