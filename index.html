@@ -122,16 +122,14 @@ async function findSongs(q){
 /* ───────────── Apple Music lyrics ─────────────
    Normalised: {word:bool, lines:[{s,e,opp,main:[{s,e,t,join}],bg:[…]}]} — seconds; join = glued to the next syllable */
 function fromPax(d){
-  const group=new Set((d.metadata?.agents||[]).filter(a=>a.type==='group').map(a=>a.id));
   const w=a=>(Array.isArray(a)?a:[]).map(x=>({s:x.timestamp/1000,e:x.endtime/1000,t:x.text,join:!!x.part})).filter(x=>x.t);
-  return{word:d.type==='Syllable',lines:(d.content||[]).map(l=>({s:l.timestamp/1000,e:l.endtime/1000,opp:!!l.oppositeTurn&&!group.has(l.agent),main:w(l.text),bg:w(l.backgroundText)}))};
+  return{word:d.type==='Syllable',lines:(d.content||[]).map(l=>({s:l.timestamp/1000,e:l.endtime/1000,opp:!!l.oppositeTurn,main:w(l.text),bg:w(l.backgroundText)}))};
 }
 function fromPlus(d){
-  const ag=d.metadata?.agents||{};
   const w=a=>a.map(x=>({s:x.time/1000,e:(x.time+x.duration)/1000,t:x.text.trim(),join:!/\s$/.test(x.text)})).filter(x=>x.t);
   return{word:d.type==='Word',lines:(d.lyrics||[]).map(l=>{
     const y=l.syllabus?.length?l.syllabus:[{time:l.time,duration:l.duration,text:l.text}],who=l.element?.singer||'v1';
-    return{s:l.time/1000,e:(l.time+l.duration)/1000,opp:who!=='v1'&&ag[who]?.type!=='group',main:w(y.filter(x=>!x.isBackground)),bg:w(y.filter(x=>x.isBackground))}})};
+    return{s:l.time/1000,e:(l.time+l.duration)/1000,opp:who!=='v1',main:w(y.filter(x=>!x.isBackground)),bg:w(y.filter(x=>x.isBackground))}})};
 }
 function tidy(L){
   const strip=a=>{if(!a.length)return a;a=a.map(x=>({...x}));a[0].t=a[0].t.replace(/^\(/,'');a.at(-1).t=a.at(-1).t.replace(/\)$/,'');return a.filter(x=>x.t)};
@@ -165,7 +163,10 @@ async function getLyrics(song,say){
 /* ───────────── Renderer: Apple Music lyric page ───────────── */
 const FONT='-apple-system,"SF Pro Display",system-ui,Inter,"Helvetica Neue",Arial,sans-serif';
 const COMPLEX=/[\u0590-\u08ff\u0900-\u0dff\u0e00-\u0eff\ufb1d-\ufdff\ufe70-\ufeff]/,RTL=/[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/,CJK=/[\u3040-\u30ff\u3400-\u9fff\uff00-\uffef]/;
-const DIM=.34,OFF=6000,GAP=5;
+// Sizes and timings below are measured from Apple's own player at its 34px mobile text size ("u" = 1px at that size).
+const OFF=6000,GAP=9,LEAD=.25,IDLE=.176,UNSUNG=.35,SUNG=1,BG_UNSUNG=.175,BG_SUNG=.35,GROW=1/1.05;
+const bez=(a,b,c,d)=>x=>{if(x<=0)return 0;if(x>=1)return 1;let l=0,h=1,t=x;for(let i=0;i<22;i++){const q=3*(1-t)**2*t*a+3*(1-t)*t*t*c+t**3;q<x?l=t:h=t;t=(l+h)/2}return 3*(1-t)**2*t*b+3*(1-t)*t*t*d+t**3};
+const EASE=bez(.25,.1,.25,1),EASE_IN=bez(.42,0,1,1),EASE_IO=bez(.42,0,.58,1),mix=(a,b,t)=>a+(b-a)*t;
 class Page{
   constructor(L,o){ // o:{W,H,size,mode,posy,nudge}
     Object.assign(this,o);this.word=L.word;
@@ -174,17 +175,17 @@ class Page{
     const n=o.nudge/1000,sh=w=>({...w,s:w.s+n,e:w.e+n});
     const src=L.lines.map(l=>({...l,s:l.s+n,e:l.e+n,main:l.main.map(sh),bg:l.bg.map(sh)}));
     this.items=[];let pe=0;
-    for(const l of src){if(l.s-pe>=GAP)this.items.push({dots:true,s:pe+(pe?.35:0),e:l.s-.15});this.items.push(l);pe=Math.max(pe,l.e)}
-    // A line stays lit until the next one starts, unless the instrumental dots take over.
-    this.items.forEach((l,i)=>{const nx=this.items[i+1];l.off=l.dots?l.e:nx&&!nx.dots?Math.max(l.e,Math.min(nx.s,l.e+GAP)):l.e+.3});
-    this.items.forEach(l=>{if(l.dots){l.h=this.fs*1.1;return}l.rows=this.wrap(l.main,this.fs,l.opp);l.h=l.rows.length*this.fs*1.19;
-      if(l.bg.length){l.brows=this.wrap(l.bg,this.fs*.62,l.opp);l.bh=l.brows.length*this.fs*.62*1.22+this.fs*.12}});
-    this.gap=this.fs*.72;this.reset(0);
+    for(const l of src){if(l.s-pe>GAP)this.items.push({dots:true,s:pe,e:l.s});this.items.push(l);pe=Math.max(pe,l.e)}
+    // A line stays current until the next one takes over, a quarter second before it starts. Truly overlapping lines share.
+    this.items.forEach((l,i)=>{const nx=this.items[i+1];l.off=!nx?1e9:l.e-nx.s>.5?l.e:nx.s-LEAD});
+    this.items.forEach(l=>{if(l.dots){l.h=this.u*41;return}l.rows=this.wrap(l.main,this.fs,l.opp);l.h=l.rows.length*this.fs*1.206;
+      if(l.bg.length){l.brows=this.wrap(l.bg,this.u*22,l.opp);l.bh=l.brows.length*this.u*22*1.2+this.u*20}});
+    this.gap=this.u*31;this.reset(0);
   }
   font(s){this.x.font=`700 ${s}px ${FONT}`;this.x.textBaseline='alphabetic'}
   wrap(ws,fs,opp){
     const x=this.x;this.font(fs);
-    const max=(this.W-2*this.pad)*(ws.length&&this.opp0()?.86:1)/1.02;
+    const max=(this.W-2*this.pad)*(ws.length&&this.opp0()?.75:1);
     // units = pieces that may not be split across rows
     const units=[];let cur=[];for(const w of ws){cur.push(w);if(!w.join||CJK.test(w.t)){units.push(cur);cur=[]}}if(cur.length)units.push(cur);
     const str=a=>a.flat().map(w=>w.t+(w.join?'':' ')).join('').trimEnd();
@@ -196,38 +197,35 @@ class Page{
         if(row.length){rows.push(row);row=[]}rows.push([[{...w,t:cs.slice(0,b).join(''),e:m,join:false}]]);u=[{...w,t:cs.slice(b).join('').trimStart(),s:m}]}
       if(row.length&&x.measureText(str([...row,u])).width>max){rows.push(row);row=[]}row.push(u)}
     if(row.length)rows.push(row);
-    // avoid a lone last word when the row above can spare one
-    const z=rows.length;if(z>1&&rows[z-1].length===1&&rows[z-2].length>2){const mv=rows[z-2].at(-1);if(x.measureText(str([mv,...rows[z-1]])).width<=max)rows[z-1].unshift(rows[z-2].pop())}
     return rows.map(r=>{const a=r.flat(),text=str(a),rtl=RTL.test(text),wid=x.measureText(text).width;let pre='';
       const segs=a.map(w=>{const x0=x.measureText(pre).width;pre+=w.t;const x1=x.measureText(pre).width;pre+=w.join?'':' ';return{s:w.s,e:w.e,t:w.t,x0,x1}});
-      // sustained words (joined syllables count as one word) get the letter swell and glow
-      let i=0;while(i<a.length){let j=i;while(j<a.length-1&&a[j].join)j++;const d=a[j].e-a[i].s,t=a.slice(i,j+1).map(w=>w.t).join('');
-        const n=[...t].length,big=this.word&&d>=1&&n>1&&n<=8&&d/n>.13&&!CJK.test(t);
-        for(let k=i;k<=j;k++){segs[k].ws=a[i].s;segs[k].we=a[j].e;segs[k].wx=(segs[i].x0+segs[j].x1)/2;segs[k].ww=segs[j].x1-segs[i].x0;segs[k].gz=Math.min(.085,fs*.26/Math.max(1,segs[k].ww));segs[k].big=big?clamp((d-.8)/1.6,.25,1):0;segs[k].wn=n;segs[k].at=a.slice(i,k).reduce((q,w)=>q+[...w.t].length,0)}
-        if(big)for(let k=i;k<=j;k++){const g=segs[k];let p='';const base=text.slice(0,a.slice(0,k).reduce((q,w)=>q+w.t.length+(w.join?0:1),0));
-          g.ch=[...g.t].map(c=>{const cx=x.measureText(base+p).width;p+=c;return{c,x:cx,w:x.measureText(base+p).width-cx}})}
-        i=j+1}
+      // syllables held for a second or more, up to 7 letters, are animated letter by letter
+      if(this.word&&!COMPLEX.test(text)){let at=0;a.forEach((w,k)=>{const g=segs[k],n=w.t.length;
+        if(w.e-w.s>=1&&n<=7){let q='';const base=text.slice(0,at),cs=[...w.t];g.ch=cs.map(c=>{const cx=x.measureText(base+q).width;q+=c;return{c,x:cx,w:x.measureText(base+q).width-cx}})}
+        at+=n+(w.join?0:1)})}
       const right=rtl?!opp:opp;
       return{text,wid,fs,rtl,cx:COMPLEX.test(text),segs,right}});
   }
   opp0(){return this._o??=this.items.some(l=>l.opp)}
   base(i,ks){let y=0;for(let j=0;j<i;j++)y+=this.span(j,ks);return y}
-  span(j,ks){const l=this.items[j];return l.dots?(l.h+this.gap)*(ks?ks[j].k:0):l.h+this.gap+(l.bh||0)*(ks?ks[j].k:0)}
-  on(l,t){return t>=l.s-.12&&t<l.off}
+  span(j,ks){const l=this.items[j];return l.dots?(l.h+this.gap)*(ks?EASE_IO(ks[j].k):0):l.h+this.gap+(l.bh||0)*(ks?EASE_IO(ks[j].k):0)}
+  on(l,t){return t>=l.s-LEAD&&t<l.off}
   anchor(t){ // first lit line; otherwise the next one
     const I=this.items;for(let i=0;i<I.length;i++)if(this.on(I[i],t))return i;
-    for(let i=0;i<I.length;i++)if(!I[i].dots&&I[i].s>t)return Math.max(0,i-(i>0&&!I[i-1].dots&&t-I[i-1].off<1.2?1:0));
+    for(let i=0;i<I.length;i++)if(!I[i].dots&&I[i].s>t)return Math.max(0,i);
     return Math.max(0,I.length-1)}
   reset(t){const a=this.anchor(t);this.t=t;this.hist=[[-1e9,a]];
-    this.st=this.items.map((l,i)=>{const o=this.on(l,t)?1:0;return{k:o,a:o,sc:o,y:0,v:0,b:Math.abs(i-a)}});
+    this.st=this.items.map((l,i)=>{const o=this.on(l,t)?1:0;return{k:o,a:o,y:0,v:0,b:o?0:this.fog(i,a)}});
     const s=this.base(a,this.st);this.st.forEach(q=>q.y=s)}
+  fog(i,a){return .8*(1+Math.abs(i-a)+(i<a?1:0))} // blur grows with distance, a little more above
   step(dt){ // fixed-step simulation, so preview and export are identical
     this.t+=dt;const t=this.t,a=this.anchor(t),H=this.hist;if(a!==H.at(-1)[1])H.push([t,a]);
     const I=this.items,E=(r)=>1-Math.exp(-dt*r);
-    I.forEach((l,i)=>{const s=this.st[i],o=this.on(l,t)?1:0;s.a+=(o-s.a)*E(o?14:7);s.sc+=(o-s.sc)*E(9);s.k+=(o-s.k)*E(o?9:6);if(s.k<.002&&!o)s.k=0;s.b+=(Math.abs(i-a)*(o?0:1)-s.b)*E(7)});
+    I.forEach((l,i)=>{const s=this.st[i],o=this.on(l,t)?1:0,go=(v,to,d)=>v<to?Math.min(to,v+dt/d):Math.max(to,v-dt/d);
+      s.a=go(s.a,o,.1);s.k=go(s.k,o,.3);const f=o?0:this.fog(i,a);s.b+=(f-s.b)*E(12);if(o&&s.b<.05)s.b=0});
     const off=[0];for(let i=0;i<I.length;i++)off.push(off[i]+this.span(i,this.st));
-    I.forEach((l,i)=>{const s=this.st[i],lag=clamp(i-a,0,9)*.045;let h=H.length-1;while(h>0&&H[h][0]>t-lag)h--;
-      const f=88*(off[H[h][1]]-s.y)-17.2*s.v;s.v+=f*dt;s.y+=s.v*dt});
+    I.forEach((l,i)=>{const s=this.st[i],lag=clamp(i-a,0,9)*.05;let h=H.length-1;while(h>0&&H[h][0]>t-lag)h--;
+      const f=200*(off[H[h][1]]-s.y)-31*s.v;s.v+=f*dt;s.y+=s.v*dt});
     this.off=off;if(H.length>40)H.shift()}
   at(t){if(t<this.t-1e-6||t>this.t+1.5)this.reset(t-2.5);
     while(this.t<t-1e-7)this.step(Math.min(1/120,t-this.t));if(!this.off)this.step(1e-6);this.draw(t);return this.cv}
@@ -239,51 +237,40 @@ class Page{
       const s=this.st[i],y=ay+this.off[i]-s.y;if(y>H+fs||y+l.h+(l.bh||0)<-fs)return;
       const only=this.mode==='line'?s.a:1;if(only<.004)return;
       if(l.dots){this.dots(l,s,t,y);return}
-      const sig=this.mode==='line'?0:Math.min(4.2,s.b?.35+s.b*.75:0)*u*.62*(1-s.a),k=.94+.06*s.sc;
+      const sig=this.mode==='line'?0:Math.min(5,s.b)*u,k=mix(GROW,1,EASE_IO(s.a));
       x.save();const ox=l.opp?W-this.pad:this.pad,oy=y+l.h/2;x.translate(ox,oy);x.scale(k,k);x.translate(-ox,-oy);
-      l.rows.forEach((r,j)=>this.row(r,y+j*fs*1.19+fs*.95,t,s,sig,only,l));
-      if(l.brows&&s.k>.01)l.brows.forEach((r,j)=>this.row(r,y+l.h+fs*.08+(j*1.22+.95)*r.fs-(1-s.k)*fs*.3,t,s,sig,only*smooth(s.k)*.86,l));
+      l.rows.forEach((r,j)=>this.row(r,y+j*fs*1.206+fs*.955,t,s,sig,only,k));
+      if(l.brows&&s.k>.01)l.brows.forEach((r,j)=>this.row(r,y+l.h+u*20*EASE_IO(s.k)+(j*1.2+.95)*r.fs,t,s,0,only*s.k,k,true));
       x.restore()});
-    if(this.mode==='page'){const g=x.createLinearGradient(0,0,0,H);g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(Math.min(.09,this.posy*.6),'#000');g.addColorStop(.8,'#000');g.addColorStop(1,'rgba(0,0,0,0)');
+    if(this.mode==='page'){const g=x.createLinearGradient(0,0,0,H);g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(Math.min(.2,40*u/H),'#000');g.addColorStop(.5,'#000');g.addColorStop(1,'rgba(0,0,0,0)');
       x.globalCompositeOperation='destination-in';x.fillStyle=g;x.fillRect(0,0,W,H);x.globalCompositeOperation='source-over'}
   }
-  row(r,y,t,s,sig,mul,l){
-    const x=this.x,x0=r.right?this.W-this.pad-r.wid:this.pad;this.font(r.fs);
-    if(s.a<.01||sig>.35){this.blur(sig,(DIM+(1-DIM)*s.a*.4)*mul,o=>x.fillText(r.text,x0+o,y),.94+.06*s.sc);return}
-    const hi=(DIM+(1-DIM)*s.a)*mul,lo=DIM*mul,S=r.segs;
-    if(!this.word){x.fillStyle=`rgba(255,255,255,${hi})`;x.fillText(r.text,x0,y);return}
-    // One soft-edged highlight sweeps the row, driven by syllable times
-    const fade=r.fs*.55;let p=0;
-    if(r.cx){let c=0,T=0;for(const g of S){const w=g.x1-g.x0;T+=w;c+=w*clamp((t-g.s)/Math.max(.02,g.e-g.s),0,1)}p=T?c/T*r.wid:0}
-    else for(const g of S){if(t>=g.e)p=g.x1;else if(t>g.s){p=g.x0+(g.x1-g.x0)*(t-g.s)/Math.max(.02,g.e-g.s);break}else break}
-    if(p>=r.wid-.5||t>=S.at(-1).e)p=r.wid;
-    const f=p+fade*clamp(p/r.wid,0,1),A=`rgba(255,255,255,${hi})`,B=`rgba(255,255,255,${lo})`;
-    const paint=dx=>{if(p<=0)return B;if(p>=r.wid)return A;const q=r.rtl?[x0+r.wid-f+fade,x0+r.wid-f]:[x0+f-fade,x0+f],g=x.createLinearGradient(q[0]-dx,0,q[1]-dx,0);g.addColorStop(0,A);g.addColorStop(1,B);return g};
-    if(r.cx){x.fillStyle=paint(0);x.fillText(r.text,x0,y);return}
-    const lift=r.fs*.045;
-    // every word swells while it is highlighted, then settles back; joined syllables grow as one word
-    for(const g of S)g.z=1+(g.big?0:g.gz*smooth((t-g.ws)/clamp((g.we-g.ws)*.6,.16,.45))*(1-smooth((t-g.we)/.5))*s.a);
-    // neighbours make room, less the further away they are, so the spaces stay open
-    const words=S.filter((g,i)=>!i||g.wx!==S[i-1].wx),push=new Map(words.map((g,j)=>[g.wx,words.reduce((q,o,k)=>k===j?q:q+Math.sign(j-k)*(o.z-1)*o.ww/2*.6**(Math.abs(j-k)-1),0)]));
-    for(const g of S){
-      const up=smooth((t-g.ws)/Math.max(.55,(g.we-g.ws)))*s.a;
-      if(!g.big||t<g.ws||t>g.we+.9){
-        const z=g.z,dx=push.get(g.wx);x.fillStyle=paint(0);
-        const px=x0+g.wx,py=y-r.fs*.3;x.save();x.translate(px+dx,py);x.scale(z,z);x.translate(-px,-py);x.fillText(g.t,x0+g.x0,y-lift*up);x.restore();continue}
-      g.ch.forEach((c,i)=>{ // swell travels through the letters
-        const D=g.we-g.ws,q=(t-g.ws-(g.at+i)/g.wn*D*.45)/(D*.75+.25),e=q<=0||q>=1?0:Math.sin(Math.PI*Math.pow(q,.8))**1.4*g.big*s.a;
-        const mid=(g.at+i+.5)/g.wn-.12,z=1+.13*e,cx=x0+push.get(g.wx)+c.x+c.w/2+mid*r.fs*.1*e*Math.min(g.wn,5)/2,cy=y-lift*up-r.fs*.028*e;
-        x.save();x.translate(cx,cy);x.scale(z,z);x.fillStyle=paint(cx-c.w/2-(x0+c.x)+0);
-        const lx=-c.w/2;x.translate(lx-(x0+c.x),0);
-        if(e>.02){x.save();x.shadowColor=`rgba(255,255,255,${.62*e*mul})`;x.shadowBlur=r.fs*.3;x.shadowOffsetX=0;x.fillText(c.c,x0+c.x,0);x.restore()}
-        else x.fillText(c.c,x0+c.x,0);
-        x.restore()})}
+  row(r,y,t,s,sig,mul,k,bg){
+    const x=this.x,u=this.u,x0=r.right?this.W-this.pad-r.wid:this.pad;this.font(r.fs);
+    // idle and current looks cross-fade over a tenth of a second
+    if(s.a<1&&!bg)this.blur(sig,IDLE*mul*(1-s.a),o=>x.fillText(r.text,x0+o,y),k);
+    if(s.a<=0)return;
+    const m=mul*s.a,hi=(bg?BG_SUNG:SUNG)*m,lo=(bg?BG_UNSUNG:UNSUNG)*m,A=`rgba(255,255,255,${hi})`,B=`rgba(255,255,255,${lo})`;
+    if(!this.word){x.fillStyle=A;x.fillText(r.text,x0,y);return}
+    // Fill p% of a box, with an edge 20% of its width
+    const paint=(a,w,p)=>{if(p<=-20)return B;if(p>=100)return A;const e=a+w*p/100,g=r.rtl?x.createLinearGradient(2*a+w-e,0,2*a+w-e-w*.2,0):x.createLinearGradient(e,0,e+w*.2,0);g.addColorStop(0,A);g.addColorStop(1,B);return g};
+    if(r.cx){let c=0,T=0;for(const g of r.segs){const w=g.x1-g.x0;T+=w;c+=w*clamp((t-g.s)/Math.max(.02,g.e-g.s),0,1)}
+      x.fillStyle=paint(x0,r.wid,T?mix(-20,100,c/T):-20);x.fillText(r.text,x0,y);return}
+    for(const g of r.segs){
+      const d=Math.max(.02,g.e-g.s),q=clamp((t-g.s)/d,0,1);
+      if(!g.ch){x.fillStyle=paint(x0+g.x0,g.x1-g.x0,mix(-20,100,q));x.fillText(g.t,x0+g.x0,y-2*u*clamp((t-g.s-.1)/d,0,1));continue}
+      g.ch.forEach((c,i)=>{ // each letter: half a second up, half a second settling
+        const w=t-g.s-d/g.ch.length*i,p=clamp(w/.5,0,1),z=clamp((w-.5)/.5,0,1),sc=z?mix(1.05,1,z):mix(1,1.05,p),up=z?mix(2.05,2,z):2.05*p,glow=z?mix(.4,0,z):.4*p,rad=z?mix(10,4,z):10*p;
+        const cx=x0+c.x+c.w/2,cy=y-r.fs*.35;x.save();x.translate(cx,cy-up*u);x.scale(sc,sc);x.translate(-cx,-cy);
+        if(glow>.004){x.shadowColor=`rgba(255,255,255,${glow*m})`;x.shadowBlur=rad*u}
+        x.fillStyle=paint(x0+c.x,c.w,z?mix(90,100,z):mix(-20,90,p));x.fillText(c.c,x0+c.x,y);x.restore()})}
   }
   dots(l,s,t,y){
-    const x=this.x,fs=this.fs,d=Math.max(.5,l.e-l.s),p=clamp((t-l.s)/d,0,1),left=l.e-t;if(s.a<.01)return;
-    let z=1+.07*Math.sin((t-l.s)*Math.PI*2/3.6-Math.PI/2);z*=smooth((t-l.s+.12)/.5);if(left<1.1)z*=left>.55?1+.22*smooth((1.1-left)/.55):1.22*smooth(left/.5);
-    const R=fs*.155,g=fs*.47;x.save();x.translate(this.pad+R+g,y+l.h*.5);x.scale(z,z);
-    for(let i=0;i<3;i++){x.fillStyle=`rgba(255,255,255,${(.28+.72*smooth(p*3.15-i))*s.a})`;x.beginPath();x.arc((i-1)*g,0,R,0,7);x.fill()}x.restore()}
+    const x=this.x,u=this.u,third=(l.e-l.s)/3,left=l.e-t;if(s.k<=0)return;
+    const h=((t-l.s)%5+5)%5/2.5;let z=left<1.5?mix(1.1,1.4,EASE_IN(1-Math.max(0,left)/1.5)):h<1?mix(1,1.2,EASE_IN(h)):mix(1.2,1,EASE_IN(h-1));z*=mix(.1,1,EASE_IO(s.k));
+    x.save();x.translate(this.pad,y+l.h/2);x.scale(z,z);
+    for(let i=0;i<3;i++){x.fillStyle=`rgba(255,255,255,${mix(.3,1,EASE((t-l.s-i*third)/third))*s.k})`;x.beginPath();x.arc((5+15*i)*u,0,5*u,0,7);x.fill()}x.restore()}
+
 }
 
 /* ───────────── HEVC with alpha (Apple interoperability profile) ─────────────
